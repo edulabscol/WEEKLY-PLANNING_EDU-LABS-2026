@@ -12,9 +12,10 @@ test.describe('Semanas, roles y administración', () => {
       await expect(page.getByTestId('task-row').first().or(empty)).toBeVisible();
     }
     await expect(empty).toBeVisible();
-    await expect(page.getByText('Coordinación crea el tablero de cada semana.')).toBeVisible();
+    await expect(page.getByText(/Coordinación crea el sprint; al crearlo, el borrador pasa al tablero/)).toBeVisible();
     await expect(page.getByRole('button', { name: /Crear tablero/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Nueva tarea' })).toBeDisabled();
+    // Sí puede dejar tareas en el borrador del sprint futuro.
+    await expect(page.getByRole('button', { name: 'Nueva tarea' })).toBeEnabled();
   });
 
   test('Coordinación cambia el nombre del sprint con un clic', async ({ page }) => {
@@ -59,7 +60,7 @@ test.describe('Semanas, roles y administración', () => {
     await login(page, ADMIN);
     await page.getByRole('button', { name: 'Sprint siguiente' }).click();
     await expect(page.getByTestId('week-title')).toHaveText('Sprint 2');
-    await expect(page.getByText('Próximo', { exact: true })).toBeVisible();
+    await expect(page.getByText('Borrador', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Sprint 2 aún no tiene tablero (semana 46)' })).toBeVisible();
     const pending = page.getByRole('list', { name: 'Tareas pendientes' }).getByRole('listitem');
     await expect(pending.first()).toBeVisible();
@@ -68,7 +69,7 @@ test.describe('Semanas, roles y administración', () => {
     await page.getByRole('button', { name: `Crear tablero y traer ${n} pendientes` }).click();
     await expect(page.getByTestId('toast')).toContainText(`Tablero creado con ${n} tareas pendientes`);
     await expect(page.getByTestId('count-plan')).toHaveText(String(n));
-    await expect(row(page, 'Storyboard Módulo 4')).toContainText('Viene de Sprint 1');
+    await expect(row(page, 'Storyboard Módulo 4').getByTestId('sprint-trail')).toHaveText(/SP1.*SP2/);
     await page.getByRole('button', { name: 'Sprint anterior' }).click();
     await expect(row(page, 'Storyboard Módulo 4')).toContainText('Pasó a Sprint 2');
   });

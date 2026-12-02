@@ -84,7 +84,7 @@ function UserMenu({ user, onAdmin, onPassword, onLogout }: { user: UserDTO; onAd
   );
 }
 
-export function Header({ p, onHelp, onAdmin, onPassword, onLogout }: { p: Planner; onHelp: () => void; onAdmin: () => void; onPassword: () => void; onLogout: () => void }) {
+export function Header({ p, onHelp, onClients, onAdmin, onPassword, onLogout }: { p: Planner; onHelp: () => void; onClients: () => void; onAdmin: () => void; onPassword: () => void; onLogout: () => void }) {
   const timerUser = p.timer ? p.team.find((u) => u.id === p.timer?.userId) : undefined;
   return (
     <header style={{ background: '#fff', borderBottom: `1px solid ${C.line}`, position: 'sticky', top: 0, zIndex: 30 }}>
@@ -121,13 +121,16 @@ export function Header({ p, onHelp, onAdmin, onPassword, onLogout }: { p: Planne
             style={{ border: 0, background: 'transparent', outline: 'none', flex: 1, minWidth: 0, fontSize: 14, color: C.ink }}
           />
         </div>
+        <button onClick={onClients} title="Agregar y administrar clientes" style={{ height: 38, borderRadius: 10, border: `1px solid ${C.line}`, background: '#fff', fontWeight: 700, fontSize: 14, color: C.purple, cursor: 'pointer', padding: '0 14px' }}>
+          Clientes
+        </button>
         <button onClick={onHelp} aria-label="Ayuda" title="Ayuda y atajos" style={{ width: 38, height: 38, borderRadius: 10, border: `1px solid ${C.line}`, background: '#fff', fontFamily: LEXEND, fontWeight: 600, color: C.purple, cursor: 'pointer' }}>
           ?
         </button>
         <button
           className="hv-primary"
           onClick={() => p.newTask('plan')}
-          disabled={!p.week?.exists}
+          disabled={!p.week?.exists && !p.week?.canPlan}
           style={{ height: 38, border: 0, borderRadius: 10, background: C.purple, color: '#fff', fontWeight: 700, fontSize: 14, padding: '0 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
         >
           <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>

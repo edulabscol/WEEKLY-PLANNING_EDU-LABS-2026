@@ -1,5 +1,5 @@
 // Reglas de negocio y cálculos puros (sin E/S). Usados por el servidor y por la interfaz.
-import { DEFAULT_PROGRESS, STATUS_ORDER } from './constants.ts';
+import { DEFAULT_PROGRESS, isFinished, STATUS_ORDER } from './constants.ts';
 import type { AssigneeDTO, TaskDTO, TaskStatus, UserDTO } from './types.ts';
 
 // ---------------------------------------------------------------- formato de tiempo
@@ -42,20 +42,23 @@ export interface StatusProgress {
 /**
  * Aplica las reglas de consistencia entre estado y avance:
  * - Completar ⇒ avance 100 %.
- * - Salir de "Completada" ⇒ avance por defecto del nuevo estado.
+ * - Cerrar (no se hará) ⇒ conserva el avance que tenía.
+ * - Salir de "Completada" (o de un 100 %) ⇒ avance por defecto del nuevo estado.
  * - Avance 100 % ⇒ Completada; bajar de 100 % una completada ⇒ En curso.
- * - Avance > 0 sobre "Por hacer" ⇒ En curso.
+ * - Avance > 0 sobre "Por hacer" ⇒ En curso. Una cerrada sigue cerrada si su avance cambia (salvo 100 %).
  */
 export function applyStatusProgressRules(current: StatusProgress, patch: Partial<StatusProgress>): StatusProgress {
   const { status, progress } = patch;
   if (status !== undefined && progress !== undefined) {
     if (status === 'done') return { status, progress: 100 };
+    if (status === 'closed') return { status, progress };
     if (progress === 100) return { status: 'done', progress };
     return { status, progress };
   }
   if (status !== undefined) {
     if (status === 'done') return { status, progress: 100 };
-    if (current.status === 'done') return { status, progress: DEFAULT_PROGRESS[status] };
+    if (status === 'closed') return { status, progress: current.progress };
+    if (current.status === 'done' || current.progress === 100) return { status, progress: DEFAULT_PROGRESS[status] };
     return { status, progress: current.progress };
   }
   if (progress !== undefined) {
@@ -88,20 +91,25 @@ export function pendingLeftMinutes(task: Pick<TaskDTO, 'assignees'>): number {
   return Math.max(Math.round(left), 60);
 }
 
-/** Avance ponderado por el estimado de cada tarea (tareas sin estimado pesan 1 h). */
-export function weightedProgress(tasks: ReadonlyArray<Pick<TaskDTO, 'assignees' | 'progress'>>): number {
-  let w = 0;
-  let acc = 0;
-  for (const t of tasks) {
-    const e = estimateMinutes(t) || 60;
-    w += e;
-    acc += e * t.progress;
-  }
-  return w ? Math.round(acc / w) : 0;
+/** Tiempo total de la persona (o de todas) en la tarea, sumando los sprints anteriores. */
+export function totalSeconds(task: Pick<TaskDTO, 'assignees' | 'priorSeconds'>, userId: string | null = null): number {
+  if (!userId) return task.priorSeconds + realSeconds(task);
+  const a = task.assignees.find((x) => x.userId === userId);
+  return a ? a.priorSeconds + a.realSeconds : 0;
+}
+
+/**
+ * Avance del sprint: promedio del avance de cada tarea. Las tareas finalizadas (Completada o Cerrada)
+ * cuentan como 100 %. No depende de las horas registradas.
+ */
+export function sprintProgress(tasks: ReadonlyArray<Pick<TaskDTO, 'status' | 'progress'>>): number {
+  if (!tasks.length) return 0;
+  const sum = tasks.reduce((acc, t) => acc + (isFinished(t.status) ? 100 : t.progress), 0);
+  return Math.round(sum / tasks.length);
 }
 
 export function isOverdue(task: Pick<TaskDTO, 'status' | 'dueDate'>, today: string): boolean {
-  return task.status !== 'done' && !!task.dueDate && task.dueDate < today;
+  return !isFinished(task.status) && !!task.dueDate && task.dueDate < today;
 }
 
 /** Suma segundos del cronómetro en curso a la persona correspondiente. */
@@ -116,12 +124,12 @@ export function withLiveTimer(tasks: readonly TaskDTO[], timer: { taskId: string
 
 // ---------------------------------------------------------------- filtros y orden
 
-export function filterTasks(tasks: readonly TaskDTO[], opts: { userId: string | null; query: string }): TaskDTO[] {
+export function filterTasks(tasks: readonly TaskDTO[], opts: { userId: string | null; query: string; clientName?: (t: TaskDTO) => string }): TaskDTO[] {
   const q = opts.query.trim().toLowerCase();
   return tasks.filter(
     (t) =>
       (!opts.userId || t.assignees.some((a) => a.userId === opts.userId)) &&
-      (!q || `${t.name} ${t.project} ${t.requestedBy}`.toLowerCase().includes(q)),
+      (!q || `${t.name} ${opts.clientName ? opts.clientName(t) : t.project} ${t.requestedBy}`.toLowerCase().includes(q)),
   );
 }
 
@@ -137,10 +145,14 @@ export function sortByDue(tasks: readonly TaskDTO[]): TaskDTO[] {
 
 export interface WeekStats {
   sprintProgress: number;
-  donePlan: number;
+  /** Tareas planeadas finalizadas (Completada o Cerrada). */
+  finishedPlan: number;
   totalPlan: number;
   planRealSeconds: number;
+  /** Horas estimadas de todas las tareas planeadas. */
   planEstimateMinutes: number;
+  /** Horas estimadas de las tareas planeadas ya completadas. */
+  completedEstimateMinutes: number;
   extraCount: number;
   extraRealSeconds: number;
   extraSharePct: number;
@@ -153,12 +165,15 @@ export function computeWeekStats(visible: readonly TaskDTO[], all: readonly Task
   let planReal = 0;
   let extraReal = 0;
   let planEst = 0;
+  let completedEst = 0;
   let overdue = 0;
   for (const t of visible) {
     const r = realSeconds(t, opts.userId);
     if (t.type === 'plan') {
       planReal += r;
-      planEst += estimateMinutes(t, opts.userId);
+      const e = estimateMinutes(t, opts.userId);
+      planEst += e;
+      if (t.status === 'done') completedEst += e;
     } else {
       extraReal += r;
     }
@@ -167,11 +182,12 @@ export function computeWeekStats(visible: readonly TaskDTO[], all: readonly Task
   const plan = visible.filter((t) => t.type === 'plan');
   const load = computeTeamLoad(all, opts.team, opts.capacityHours);
   return {
-    sprintProgress: weightedProgress(plan),
-    donePlan: plan.filter((t) => t.status === 'done').length,
+    sprintProgress: sprintProgress(plan),
+    finishedPlan: plan.filter((t) => isFinished(t.status)).length,
     totalPlan: plan.length,
     planRealSeconds: planReal,
     planEstimateMinutes: planEst,
+    completedEstimateMinutes: completedEst,
     extraCount: visible.filter((t) => t.type === 'extra').length,
     extraRealSeconds: extraReal,
     extraSharePct: Math.round((extraReal / (planReal + extraReal || 1)) * 100),
@@ -186,10 +202,17 @@ export type LoadState = 'exceeded' | 'limit' | 'available';
 export interface PersonLoad {
   user: UserDTO;
   taskCount: number;
+  /** Carga en tareas planeadas (ver loadSecondsFor). */
   planSeconds: number;
+  /** Carga en tareas adicionales (ver loadSecondsFor). */
   extraSeconds: number;
   estimateMinutes: number;
+  /** Carga total: planeadas + adicionales. */
   realSeconds: number;
+  /** Tiempo registrado de verdad (sin lo asumido). */
+  registeredSeconds: number;
+  /** Tiempo asumido: estimado no registrado de tareas completadas. */
+  assumedSeconds: number;
   state: LoadState;
   /** Exceso (si "exceeded") o disponibilidad (si "available"), en minutos. */
   deltaMinutes: number;
@@ -202,23 +225,45 @@ export function loadState(realSecs: number, capacityHours: number): { state: Loa
   return { state: 'available', deltaMinutes: (capSecs - realSecs) / 60 };
 }
 
+/**
+ * Carga de una persona en una tarea: lo registrado; pero si la tarea está Completada cuenta el
+ * mayor entre su estimado y lo registrado (se asume que tomó al menos el tiempo estimado aunque
+ * no lo haya registrado). Una tarea Cerrada (no se ejecutó) solo cuenta lo registrado.
+ */
+export function loadSecondsFor(task: Pick<TaskDTO, 'status'>, a: Pick<AssigneeDTO, 'realSeconds' | 'estimateMinutes'>): number {
+  return task.status === 'done' ? Math.max(a.realSeconds, a.estimateMinutes * 60) : a.realSeconds;
+}
+
 export function computeTeamLoad(tasks: readonly TaskDTO[], team: readonly UserDTO[], capacityHours: number): PersonLoad[] {
   return team.map((user) => {
     let plan = 0;
     let extra = 0;
     let est = 0;
+    let registered = 0;
     let n = 0;
     for (const t of tasks) {
       for (const a of t.assignees) {
         if (a.userId !== user.id) continue;
         n++;
         est += a.estimateMinutes;
-        if (t.type === 'plan') plan += a.realSeconds;
-        else extra += a.realSeconds;
+        registered += a.realSeconds;
+        const secs = loadSecondsFor(t, a);
+        if (t.type === 'plan') plan += secs;
+        else extra += secs;
       }
     }
-    const real = plan + extra;
-    return { user, taskCount: n, planSeconds: plan, extraSeconds: extra, estimateMinutes: est, realSeconds: real, ...loadState(real, capacityHours) };
+    const total = plan + extra;
+    return {
+      user,
+      taskCount: n,
+      planSeconds: plan,
+      extraSeconds: extra,
+      estimateMinutes: est,
+      realSeconds: total,
+      registeredSeconds: registered,
+      assumedSeconds: total - registered,
+      ...loadState(total, capacityHours),
+    };
   });
 }
 
@@ -234,4 +279,53 @@ export function initialsOf(name: string): string {
 
 export function firstNameOf(name: string): string {
   return name.trim().split(/\s+/)[0] ?? '';
+}
+
+// ---------------------------------------------------------------- esfuerzo por cliente
+
+export interface ClientEffort {
+  /** id del cliente, "manual:<texto>" para clientes escritos a mano o "none" sin cliente. */
+  key: string;
+  label: string;
+  seconds: number;
+  /** Porcentaje del total (0–100, redondeado). */
+  pct: number;
+}
+
+/**
+ * Tiempo registrado en el sprint agrupado por cliente, de mayor a menor.
+ * Los clientes escritos a mano se agrupan por texto (sin distinguir mayúsculas ni tildes).
+ * Con `max`, los menores se agrupan en "Otros".
+ */
+export function effortByClient(
+  tasks: ReadonlyArray<Pick<TaskDTO, 'assignees' | 'clientId' | 'project'>>,
+  opts: { userId: string | null; clientNames: Readonly<Record<string, string>>; max?: number },
+): ClientEffort[] {
+  const acc = new Map<string, { label: string; seconds: number }>();
+  for (const t of tasks) {
+    const secs = realSeconds(t, opts.userId);
+    if (secs <= 0) continue;
+    let key: string;
+    let label: string;
+    if (t.clientId) {
+      key = t.clientId;
+      label = opts.clientNames[t.clientId] ?? (t.project || 'Cliente archivado');
+    } else if (t.project.trim()) {
+      key = `manual:${t.project.trim().toLocaleLowerCase('es').normalize('NFD').replace(/[̀-ͯ]/g, '')}`;
+      label = t.project.trim();
+    } else {
+      key = 'none';
+      label = 'Sin cliente';
+    }
+    const cur = acc.get(key);
+    if (cur) cur.seconds += secs;
+    else acc.set(key, { label, seconds: secs });
+  }
+  let list = [...acc.entries()].map(([key, v]) => ({ key, label: v.label, seconds: v.seconds })).sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label, 'es'));
+  if (opts.max && list.length > opts.max) {
+    const rest = list.slice(opts.max - 1);
+    list = [...list.slice(0, opts.max - 1), { key: 'others', label: `Otros (${rest.length})`, seconds: rest.reduce((x, r) => x + r.seconds, 0) }];
+  }
+  const total = list.reduce((x, r) => x + r.seconds, 0);
+  return list.map((r) => ({ ...r, pct: total ? Math.round((r.seconds / total) * 100) : 0 }));
 }

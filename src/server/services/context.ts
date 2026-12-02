@@ -3,6 +3,7 @@ import { today } from '../config.ts';
 import type { Database } from '../db/database.ts';
 import type { Logger } from '../logger.ts';
 import { AuditRepository, type AuditInput, SettingsRepository, WeeksRepository } from '../repositories/misc.ts';
+import { ClientsRepository } from '../repositories/clients.ts';
 import { SessionsRepository } from '../repositories/sessions.ts';
 import { TasksRepository } from '../repositories/tasks.ts';
 import { TimersRepository } from '../repositories/timers.ts';
@@ -28,6 +29,7 @@ export class ServiceContext {
   readonly tasks: TasksRepository;
   readonly timers: TimersRepository;
   readonly audit: AuditRepository;
+  readonly clients: ClientsRepository;
 
   constructor(db: Database, config: Config, logger: Logger, clock: Clock = systemClock) {
     this.db = db;
@@ -41,6 +43,7 @@ export class ServiceContext {
     this.tasks = new TasksRepository(db);
     this.timers = new TimersRepository(db);
     this.audit = new AuditRepository(db);
+    this.clients = new ClientsRepository(db);
   }
 
   nowIso(): string {

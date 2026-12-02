@@ -13,9 +13,10 @@ import { buildApiRouter, type Services } from './routes/api.ts';
 import { SettingsService, UsersService } from './services/admin.ts';
 import { AuthService } from './services/auth.ts';
 import { type Clock, ServiceContext, systemClock } from './services/context.ts';
+import { ClientsService } from './services/clients.ts';
 import { TasksService, WeeksService } from './services/planner.ts';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.4';
 
 /**
  * Red de seguridad: convierte violaciones de restricciones de la base de datos (PostgreSQL o SQLite) (p. ej. por concurrencia)
@@ -58,6 +59,7 @@ export function createApp(db: Database, config: Config, logger: Logger, clock: C
     auth: new AuthService(ctx),
     weeks: new WeeksService(ctx),
     tasks: new TasksService(ctx),
+    clients: new ClientsService(ctx),
     settings: new SettingsService(ctx),
     users: new UsersService(ctx),
     loginLimiter: new RateLimiter(config.loginRateLimit),

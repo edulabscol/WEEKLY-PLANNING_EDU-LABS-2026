@@ -12,7 +12,8 @@ const TABS: Array<[ViewMode, string]> = [
 
 export function WeekBar({ p }: { p: Planner }) {
   const cmp = compareWeekIds(p.weekId, p.currentWeekId);
-  const badge = cmp === 0 ? ['Sprint actual', '#ECF6DE', '#47740A'] : cmp < 0 ? ['Cerrado', '#EFEEF2', '#4A4752'] : ['Próximo', '#E1F3FC', '#0B6A99'];
+  const draft = cmp > 0 && p.planning && p.week?.weekId === p.weekId;
+  const badge = cmp === 0 ? ['Sprint actual', '#ECF6DE', '#47740A'] : cmp < 0 ? ['Cerrado', '#EFEEF2', '#4A4752'] : draft ? ['Borrador', '#F3F1F6', '#4A4752'] : ['Próximo', '#E1F3FC', '#0B6A99'];
   const navBtn = (enabled: boolean) => ({ width: 36, height: 36, borderRadius: 10, border: `1px solid ${C.line}`, background: '#fff', fontSize: 20, color: C.ink2, cursor: 'pointer', opacity: enabled ? 1 : 0.4 });
   return (
     <>

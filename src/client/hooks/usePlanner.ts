@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_PROGRESS, statusMeta } from '../../shared/constants.ts';
-import { applyStatusProgressRules, formatQuickAdd, withLiveTimer } from '../../shared/rules.ts';
+import { DEFAULT_PROGRESS, PLAN_AHEAD_WEEKS, statusMeta } from '../../shared/constants.ts';
+import { applyStatusProgressRules, withLiveTimer } from '../../shared/rules.ts';
 import type { BootstrapDTO, Priority, SettingsDTO, TaskDTO, TaskStatus, TaskType, TimerDTO, UserDTO, ViewMode, WeekResponse } from '../../shared/types.ts';
 import { addDays, addWeeks, compareWeekIds, mondayOf } from '../../shared/weeks.ts';
 import { api, ApiError, type TaskPatch } from '../lib/api.ts';
-import { sprintLabel } from '../lib/sprints.ts';
+import { useClients } from './useClients.ts';
+import { useSprints } from './useSprints.ts';
+import { useTimeLog } from './useTimeLog.ts';
 
 export const DRAFT_ID = '__draft__';
 
@@ -15,8 +17,9 @@ export interface ToastState {
   undo?: () => void;
 }
 
-type DraftField = 'name' | 'description' | 'project' | 'requestedBy' | 'status' | 'priority' | 'progress' | 'dueDate' | 'type' | 'delayByTaskId' | 'delayReason';
-const DRAFT_FIELDS: DraftField[] = ['name', 'description', 'project', 'requestedBy', 'status', 'priority', 'progress', 'dueDate', 'type', 'delayByTaskId', 'delayReason'];
+type DraftField = 'name' | 'description' | 'clientId' | 'project' | 'requestedBy' | 'status' | 'priority' | 'progress' | 'dueDate' | 'type' | 'delayByTaskId' | 'delayReason';
+const DRAFT_FIELDS: DraftField[] = ['name', 'description', 'clientId', 'project', 'requestedBy', 'status', 'priority', 'progress', 'dueDate', 'type', 'delayByTaskId', 'delayReason'];
+
 
 function errorMessage(e: unknown): string {
   if (e instanceof ApiError) {
@@ -32,6 +35,8 @@ export function usePlanner(boot: BootstrapDTO) {
   const [weekId, setWeekId] = useState(boot.currentWeekId);
   const [weekIds, setWeekIds] = useState<string[]>(boot.weeks);
   const [weekNames, setWeekNames] = useState<Record<string, string>>(boot.weekNames ?? {});
+  const [plannedWeeks, setPlannedWeeks] = useState<string[]>(boot.plannedWeeks ?? []);
+  const [historyTaskId, setHistoryTaskId] = useState<string | null>(null);
   const [week, setWeek] = useState<WeekResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -129,7 +134,9 @@ export function usePlanner(boot: BootstrapDTO) {
   const currentWeekId = boot.currentWeekId;
   const minWeek = weekIds[0] ?? currentWeekId;
   const lastWeek = weekIds[weekIds.length - 1];
-  const maxWeek = lastWeek && compareWeekIds(addWeeks(lastWeek, 1), currentWeekId) > 0 ? addWeeks(lastWeek, 1) : currentWeekId;
+  // Se puede navegar hasta PLAN_AHEAD_WEEKS sprints por delante (borradores de planeación).
+  const planBase = lastWeek && compareWeekIds(lastWeek, currentWeekId) > 0 ? lastWeek : currentWeekId;
+  const maxWeek = addWeeks(planBase, PLAN_AHEAD_WEEKS);
   const canPrev = compareWeekIds(weekId, minWeek) > 0;
   const canNext = compareWeekIds(weekId, maxWeek) < 0;
 
@@ -151,27 +158,7 @@ export function usePlanner(boot: BootstrapDTO) {
   }, [currentWeekId]);
 
   // ------------------------------------------------------------ sprints
-  const sprintName = useCallback((id: string) => sprintLabel(id, weekNames, weekIds), [weekNames, weekIds]);
-
-  const renameWeek = useCallback(
-    async (name: string): Promise<boolean> => {
-      const clean = name.trim();
-      const id = weekId;
-      if (!clean || clean === weekNames[id]) return true;
-      try {
-        const w = await api.renameWeek(id, clean);
-        const saved = w.week?.name ?? clean;
-        setWeekNames((m) => ({ ...m, [id]: saved }));
-        setWeek((cur) => (cur && cur.weekId === w.weekId ? w : cur));
-        showToast(`Sprint renombrado: ${saved}`);
-        return true;
-      } catch (e) {
-        fail(e);
-        return false;
-      }
-    },
-    [weekId, weekNames, showToast, fail],
-  );
+  const { sprintName, sprintTag, renameWeek } = useSprints({ weekId, weekIds, currentWeekId: boot.currentWeekId, weekNames, setWeekNames, setWeek, showToast, fail });
 
   // ------------------------------------------------------------ semana
   const createWeek = useCallback(
@@ -181,6 +168,7 @@ export function usePlanner(boot: BootstrapDTO) {
         const w = await api.createWeek(weekId, carry);
         setWeek(w);
         setWeekIds((ids) => [...ids, w.weekId].sort((a, b) => compareWeekIds(a, b)));
+        setPlannedWeeks((ids) => ids.filter((x) => x !== w.weekId));
         if (w.week) setWeekNames((m) => ({ ...m, [w.weekId]: w.week?.name ?? '' }));
         const n = w.tasks.length;
         showToast(carry && n ? `Tablero creado con ${n} tareas pendientes` : 'Tablero creado');
@@ -250,14 +238,15 @@ export function usePlanner(boot: BootstrapDTO) {
           assignees: filter ? [{ userId: filter, estimateMinutes: 60 }] : [],
         });
         upsertLocal(t);
-        showToast('Tarea agregada. Ábrela para asignar y estimar.');
+        if (!week?.exists) setPlannedWeeks((ids) => (ids.includes(t.weekId) ? ids : [...ids, t.weekId].sort((a, b) => compareWeekIds(a, b))));
+        showToast(week?.exists ? 'Tarea agregada. Ábrela para asignar y estimar.' : 'Tarea guardada en el borrador del sprint.');
         return true;
       } catch (e) {
         fail(e);
         return false;
       }
     },
-    [weekId, filter, upsertLocal, showToast, fail],
+    [weekId, week, filter, upsertLocal, showToast, fail],
   );
 
   const openTask = useCallback((id: string) => {
@@ -268,7 +257,7 @@ export function usePlanner(boot: BootstrapDTO) {
 
   const newTask = useCallback(
     (type: TaskType) => {
-      if (!week?.exists) return;
+      if (!week || (!week.exists && !week.canPlan)) return;
       const now = new Date().toISOString();
       const status: TaskStatus = 'todo';
       setDraft({
@@ -277,6 +266,7 @@ export function usePlanner(boot: BootstrapDTO) {
         type,
         name: '',
         description: '',
+        clientId: null,
         project: '',
         requestedBy: '',
         status,
@@ -290,7 +280,9 @@ export function usePlanner(boot: BootstrapDTO) {
         createdBy: me.id,
         createdAt: now,
         updatedAt: now,
-        assignees: filter ? [{ userId: filter, estimateMinutes: 60, realSeconds: 0 }] : [],
+        assignees: filter ? [{ userId: filter, estimateMinutes: 60, realSeconds: 0, priorSeconds: 0 }] : [],
+        sprintTrail: [weekId],
+        priorSeconds: 0,
       });
       setOpenId(DRAFT_ID);
       setDrawerKey((k) => k + 1);
@@ -310,6 +302,7 @@ export function usePlanner(boot: BootstrapDTO) {
         type: d.type,
         name: d.name.trim(),
         description: d.description,
+        clientId: d.clientId,
         project: d.project,
         requestedBy: d.requestedBy,
         status: d.status,
@@ -327,6 +320,7 @@ export function usePlanner(boot: BootstrapDTO) {
         }
       }
       upsertLocal(t);
+      setPlannedWeeks((ids) => (weekIds.includes(t.weekId) || ids.includes(t.weekId) ? ids : [...ids, t.weekId].sort((a, b) => compareWeekIds(a, b))));
       setDraft(null);
       setOpenId((cur) => (cur === DRAFT_ID ? t.id : cur));
       flashSaved();
@@ -339,7 +333,7 @@ export function usePlanner(boot: BootstrapDTO) {
       creating.current = false;
       setBusy(false);
     }
-  }, [upsertLocal, flashSaved, patchTask, fail]);
+  }, [upsertLocal, flashSaved, patchTask, fail, weekIds]);
 
   const closeDrawer = useCallback(() => {
     const d = draftRef.current;
@@ -393,7 +387,7 @@ export function usePlanner(boot: BootstrapDTO) {
           const exists = d.assignees.some((a) => a.userId === userId);
           const assignees = exists
             ? d.assignees.map((a) => (a.userId === userId ? { ...a, estimateMinutes: body.estimateMinutes ?? a.estimateMinutes } : a))
-            : [...d.assignees, { userId, estimateMinutes: body.estimateMinutes ?? 60, realSeconds: 0 }];
+            : [...d.assignees, { userId, estimateMinutes: body.estimateMinutes ?? 60, realSeconds: 0, priorSeconds: 0 }];
           return { ...d, assignees };
         });
         return null;
@@ -440,23 +434,11 @@ export function usePlanner(boot: BootstrapDTO) {
     [team, timer, upsertLocal, flashSaved, showToast, assign, fail],
   );
 
-  const addQuickTime = useCallback(
-    async (task: TaskDTO, userId: string, minutes: number) => {
-      const prev = task.assignees.find((a) => a.userId === userId);
-      try {
-        const t = await api.addTime(task.id, userId, minutes);
-        upsertLocal(t);
-        flashSaved();
-        const person = team.find((u) => u.id === userId);
-        showToast(`Se sumaron ${formatQuickAdd(minutes)} a ${person?.firstName ?? ''}`.trim(), {
-          undo: prev ? () => void assign(t, userId, { realSeconds: prev.realSeconds }).then(() => setToast(null)) : undefined,
-        });
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [team, upsertLocal, flashSaved, showToast, assign, fail],
-  );
+  const { deleteTimeEntry, logTime } = useTimeLog({ team, upsertLocal, flashSaved, showToast, dismissToast: () => setToast(null), fail });
+  const addQuickTime = useCallback((task: TaskDTO, userId: string, minutes: number) => void logTime(task, userId, minutes, 'quick'), [logTime]);
+
+  // ------------------------------------------------------------ clientes
+  const { clients, setClients, clientName, createClient, updateClient } = useClients(boot.clients ?? [], showToast, fail);
 
   // ------------------------------------------------------------ cronómetro
   const timerElapsed = timer ? Math.max(0, Math.floor((Date.now() + clockOffset - Date.parse(timer.startedAt)) / 1000)) : 0;
@@ -525,6 +507,8 @@ export function usePlanner(boot: BootstrapDTO) {
       setTeam(b.team);
       setWeekIds(b.weeks);
       setWeekNames(b.weekNames ?? {});
+      setPlannedWeeks(b.plannedWeeks ?? []);
+      setClients(b.clients ?? []);
     } catch (e) {
       fail(e);
     }
@@ -564,6 +548,7 @@ export function usePlanner(boot: BootstrapDTO) {
     goToday,
     createWeek,
     sprintName,
+    sprintTag,
     renameWeek,
     liveTasks,
     findTask,
@@ -582,6 +567,18 @@ export function usePlanner(boot: BootstrapDTO) {
     assign,
     unassign,
     addQuickTime,
+    logTime,
+    deleteTimeEntry,
+    historyTask: historyTaskId ? (liveTasks.find((t) => t.id === historyTaskId) ?? null) : null,
+    openHistory: (id: string) => setHistoryTaskId(id),
+    closeHistory: () => setHistoryTaskId(null),
+    clients,
+    clientName,
+    createClient,
+    updateClient,
+    plannedWeeks,
+    /** El sprint mostrado aún no existe: sus tareas son un borrador de planeación. */
+    planning: !!week && !week.exists && (week.canPlan || week.tasks.length > 0),
     canLogFor,
     rowTimer,
     startTimer,

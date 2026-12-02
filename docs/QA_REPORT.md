@@ -1,5 +1,13 @@
 # Informe de QA
 
+## v1.4.0 — Clientes, estado Cerrada, tiempo acumulado y borradores (24 nov 2026)
+
+`npm run test:all` ✅ ([`reports/check-all.log`](reports/check-all.log)): lint y typecheck sin errores · unitarias 69/69 · integración **SQLite 67/67** y **PostgreSQL 76/76** · cobertura (PostgreSQL) 98,2 % líneas, lógica de negocio 99,4 % · E2E 39/39 y visuales 8/8 con SQLite; **47/47 con `E2E_DB=postgres`**.
+
+Nuevas pruebas: clientes (alta por cualquier colaborador, nombres únicos sin distinguir mayúsculas, permisos para editar/archivar, cliente del catálogo vs escrito a mano), estado Cerrada (conserva avance, no vence, no se arrastra, columna y color negro), tiempo acumulado (cadena de sprints, suma anterior por persona, historial, borrar solo registros propios del sprint actual, «Deshacer»), borradores (hasta 4 sprints, sin tiempo ni estado, promoción al crear el sprint y numeración correcta), gráfica de torta (equipo y persona), tooltips y no superposición de la barra de carga, descripción bajo el título y negrita (Ctrl + B), y **migración 3 sobre una base con datos** en ambos motores (mismos conteos de tareas, registros y horas antes y después).
+
+Corregido además: el reinicio de la base de pruebas no conocía la tabla nueva; una prueba E2E de filtros contaba filas antes de que se pintaran.
+
 ## v1.3.0 — Sprints con nombre editable (13 nov 2026)
 
 `npm run test:all` ✅ ([`reports/check-all.log`](reports/check-all.log)): lint y typecheck sin errores · unitarias 62/62 · integración **SQLite 55/55** y **PostgreSQL 64/64** · cobertura (PostgreSQL) 98,0 % líneas, lógica de negocio 99,3 % · E2E 32/32 y visuales 8/8. Nuevas pruebas: numeración Sprint 0/1/2, renombrar (permisos, validación 1–60, auditoría, 404 sin tablero), migración 2 sobre bases existentes en ambos motores, edición en línea (Enter, Esc, salir del campo, recarga) y caché de recursos (`?v=<hash>` inmutable; `?v=dev…` y sin versión, `no-cache`). Corregido: en desarrollo el navegador conservaba la interfaz anterior por la caché inmutable de `app.js?v=dev`.

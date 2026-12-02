@@ -98,6 +98,7 @@ DATABASE_URL='...' node dist/cli/migrate.js
 
 - El esquema completo, legible para revisión del DBA: [`deploy/postgres/schema.sql`](../deploy/postgres/schema.sql) (generado; una prueba verifica que coincide con las migraciones). Regenerar: `npm run db:schema`.
 - Regla: nunca edite una migración publicada; agregue una nueva (aditiva y compatible hacia atrás).
+- **Migración 3 (v1.4.0, `clientes_cerrado_borradores`)** — solo agrega: tabla `clients`, columnas `tasks.client_id` y `weeks.draft`, amplía los `CHECK` de estado para `closed`, y un índice para la cadena de sprints. No modifica ni borra datos: las tareas existentes conservan su cliente escrito a mano en `project`. Antes de actualizar producción haga un respaldo (`npm run db:backup`); con `DB_AUTO_MIGRATE=false` ejecute `npm run db:migrate` con el rol propietario antes de iniciar la nueva versión. La aplicación nueva necesita la migración 3; la versión 1.3.0 sigue funcionando sobre la base migrada si hiciera falta volver atrás.
 
 ### 4. Modelo de datos
 
@@ -106,8 +107,9 @@ DATABASE_URL='...' node dist/cli/migrate.js
 | `users` | `id uuid`, `email varchar(160)` único y en minúsculas (CHECK), `role` ∈ {admin, member}, `color` `^#[0-9A-F]{6}$`, `in_team`/`active boolean`, `locked_until timestamptz` |
 | `sessions` | `id char(64)` = SHA-256 del token, FK a `users` `ON DELETE CASCADE`, índice por `expires_at` |
 | `settings` | clave/valor |
-| `weeks` | `id varchar(8)` `^[0-9]{4}-W[0-9]{2}$`, `monday date` único y **debe ser lunes** (CHECK `isodow = 1`); `name varchar(60)` nombre del sprint, 1–60 caracteres sin contar espacios (migración 2) |
-| `tasks` | `id uuid`, FK a semana `CASCADE`, `status`/`priority`/`type` con CHECK, `progress smallint 0..100`, **CHECK `(status='done') = (progress=100)`**, no puede justificar su propio retraso, `deleted_at` (borrado lógico), índice parcial por semana para tareas activas |
+| `weeks` | `id varchar(8)` `^[0-9]{4}-W[0-9]{2}$`, `monday date` único y **debe ser lunes** (CHECK `isodow = 1`); `name varchar(60)` nombre del sprint, 1–60 caracteres sin contar espacios (migración 2); `draft boolean` = sprint aún no creado que solo guarda tareas en borrador (migración 3) |
+| `clients` | `id uuid`, `name varchar(120)` único sin distinguir mayúsculas (`lower(btrim(name))`), `active` (archivar en vez de borrar), `created_by` (migración 3) |
+| `tasks` | `id uuid`, FK a semana `CASCADE`, `client_id uuid` FK a `clients` `SET NULL` (migración 3; si es null, `project` guarda el cliente escrito a mano), `status`/`priority`/`type` con CHECK (estados: todo, doing, review, blocked, done, **closed**), `progress smallint 0..100`, **CHECK `(status='done') = (progress=100) OR status='closed'`**, `carried_from_task` enlaza la tarea con su versión del sprint anterior (índice parcial), no puede justificar su propio retraso, `deleted_at` (borrado lógico), índice parcial por semana para tareas activas |
 | `task_assignees` | PK (tarea, persona), `estimate_minutes 0..12000`, persona `ON DELETE RESTRICT` |
 | `time_entries` | `bigint identity`, `seconds integer`, `source` con CHECK, FK compuesta a la asignación `CASCADE` |
 | `timers` | PK `owner_id`, `UNIQUE (task_id, user_id)`, FK compuesta a la asignación |

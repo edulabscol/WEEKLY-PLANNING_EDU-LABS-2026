@@ -1,14 +1,4 @@
-import type {
-  AuditEntryDTO,
-  BootstrapDTO,
-  Page,
-  SettingsDTO,
-  TaskDTO,
-  TaskStatus,
-  TimerDTO,
-  UserDTO,
-  WeekResponse,
-} from '../../shared/types.ts';
+import type { AuditEntryDTO, BootstrapDTO, ClientDTO, Page, SettingsDTO, TaskDTO, TaskStatus, TimeEntryDTO, TimerDTO, UserDTO, WeekResponse } from '../../shared/types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -66,6 +56,7 @@ export interface CreateTaskBody {
   type: 'plan' | 'extra';
   name: string;
   description?: string;
+  clientId?: string | null;
   project?: string;
   requestedBy?: string;
   status?: TaskStatus;
@@ -76,7 +67,7 @@ export interface CreateTaskBody {
 }
 
 export type TaskPatch = Partial<
-  Pick<TaskDTO, 'type' | 'name' | 'description' | 'project' | 'requestedBy' | 'status' | 'priority' | 'progress' | 'dueDate' | 'delayByTaskId' | 'delayReason'>
+  Pick<TaskDTO, 'type' | 'name' | 'description' | 'clientId' | 'project' | 'requestedBy' | 'status' | 'priority' | 'progress' | 'dueDate' | 'delayByTaskId' | 'delayReason'>
 >;
 
 export interface StoppedTimer {
@@ -107,7 +98,13 @@ export const api = {
   upsertAssignee: (id: string, userId: string, body: { estimateMinutes?: number; realSeconds?: number }) =>
     request<TaskDTO>('PUT', `/api/tasks/${enc(id)}/assignees/${enc(userId)}`, body),
   removeAssignee: (id: string, userId: string) => request<TaskDTO>('DELETE', `/api/tasks/${enc(id)}/assignees/${enc(userId)}`),
-  addTime: (id: string, userId: string, minutes: number) => request<TaskDTO>('POST', `/api/tasks/${enc(id)}/time`, { userId, minutes, source: 'quick' }),
+  addTime: (id: string, userId: string, minutes: number, source: 'quick' | 'manual' = 'quick') => request<TaskDTO>('POST', `/api/tasks/${enc(id)}/time`, { userId, minutes, source }),
+  timeHistory: (id: string) => request<{ entries: TimeEntryDTO[]; totalSeconds: number }>('GET', `/api/tasks/${enc(id)}/time`),
+  deleteTimeEntry: (id: string, entryId: number) => request<TaskDTO>('DELETE', `/api/tasks/${enc(id)}/time/${entryId}`),
+
+  clients: () => request<{ clients: ClientDTO[] }>('GET', '/api/clients'),
+  createClient: (name: string) => request<ClientDTO>('POST', '/api/clients', { name }),
+  updateClient: (id: string, body: { name?: string; active?: boolean }) => request<ClientDTO>('PATCH', `/api/clients/${enc(id)}`, body),
 
   startTimer: (taskId: string, userId: string) => request<{ timer: TimerDTO; stopped: StoppedTimer | null; task: TaskDTO }>('POST', '/api/timer/start', { taskId, userId }),
   stopTimer: () => request<StoppedTimer>('POST', '/api/timer/stop'),

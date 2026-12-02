@@ -7,7 +7,7 @@ import { type Database, type Params, quoteIdent, type Row } from './database.ts'
 import { DatabaseError } from './errors.ts';
 import { toPositional } from './sql.ts';
 
-const TABLES = ['audit_log', 'timers', 'time_entries', 'task_assignees', 'tasks', 'weeks', 'settings', 'sessions', 'users', 'schema_migrations'];
+const TABLES = ['audit_log', 'timers', 'time_entries', 'task_assignees', 'tasks', 'clients', 'weeks', 'settings', 'sessions', 'users', 'schema_migrations'];
 
 /** Traduce los errores de SQLite a códigos SQLSTATE, para que la API responda igual que con PostgreSQL. */
 export function toDatabaseError(e: unknown): unknown {
@@ -62,6 +62,16 @@ export class SqliteDatabase implements Database {
     this.raw.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     if (file !== ':memory:') this.raw.exec('PRAGMA journal_mode = WAL;');
     this.raw.exec('PRAGMA synchronous = NORMAL;');
+  }
+
+  /**
+   * Modo defensivo de SQLite (activo por defecto desde Node 25): impide editar el esquema guardado.
+   * Solo la migración 3 lo desactiva, dentro de su transacción, y lo vuelve a activar enseguida.
+   * En versiones de Node sin esta opción no hace nada (allí el modo defensivo no está activo).
+   */
+  setDefensive(on: boolean): void {
+    const raw = this.raw as unknown as { enableDefensive?: (active: boolean) => void };
+    if (typeof raw.enableDefensive === 'function') raw.enableDefensive(on);
   }
 
   #bind(sql: string, params: Params): Record<string, SQLInputValue> {

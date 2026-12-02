@@ -4,6 +4,7 @@ import { sortByDue } from '../../shared/rules.ts';
 import type { TaskDTO, TaskStatus } from '../../shared/types.ts';
 import type { Planner } from '../hooks/usePlanner.ts';
 import { taskView } from '../lib/taskView.ts';
+import { SprintTrail } from './SprintTrail.tsx';
 import { Avatar, C, LEXEND } from './ui.tsx';
 
 export function BoardView({ p, visible }: { p: Planner; visible: TaskDTO[] }) {
@@ -44,7 +45,7 @@ export function BoardView({ p, visible }: { p: Planner; visible: TaskDTO[] }) {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {list.map((t) => {
-                const v = taskView(t, { filter: p.filter, today: p.today, timer: p.timer, team: p.team, sprintName: p.sprintName });
+                const v = taskView(t, { filter: p.filter, today: p.today, timer: p.timer, team: p.team, sprintName: p.sprintName, clientName: p.clientName });
                 return (
                   <div
                     key={t.id}
@@ -63,18 +64,18 @@ export function BoardView({ p, visible }: { p: Planner; visible: TaskDTO[] }) {
                   >
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
                       <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.05em', color: v.typeColor, background: v.typeSoft, borderRadius: 5, padding: '2px 6px' }}>{v.typeLabel}</span>
-                      {v.carriedLabel && <span style={{ fontSize: 10, fontWeight: 800, color: '#7A5A00', background: '#FFF5D6', borderRadius: 5, padding: '2px 6px' }}>↻ {v.carriedLabel}</span>}
+                      <SprintTrail p={p} trail={t.sprintTrail} />
                     </div>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         p.openTask(t.id);
                       }}
-                      style={{ border: 0, background: 'transparent', padding: 0, textAlign: 'left', font: 'inherit', fontWeight: 700, lineHeight: 1.35, color: C.ink, cursor: 'pointer' }}
+                      style={{ border: 0, background: 'transparent', padding: 0, textAlign: 'left', font: 'inherit', fontWeight: 700, lineHeight: 1.35, color: v.finished ? C.muted2 : C.ink, textDecoration: v.closed ? 'line-through' : 'none', cursor: 'pointer' }}
                     >
                       {v.name}
                     </button>
-                    {t.project && <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{t.project}</div>}
+                    {v.client && <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{v.client}</div>}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
                       <div style={{ flex: 1, height: 5, background: '#EFEDF2', borderRadius: 999, overflow: 'hidden' }}>
                         <div style={{ height: '100%', width: `${t.progress}%`, background: v.progColor }} />
@@ -89,7 +90,18 @@ export function BoardView({ p, visible }: { p: Planner; visible: TaskDTO[] }) {
                       </div>
                       <span style={{ flex: 1 }} />
                       <span style={{ fontSize: 12, fontWeight: 700, color: v.dueColor }}>{v.dueLabel}</span>
-                      <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: v.over ? C.overRed : C.ink, fontWeight: 800 }}>{v.real}</span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.openHistory(t.id);
+                        }}
+                        title={v.hasPrior ? `Este sprint: ${v.real} · Total acumulado: ${v.total}` : 'Ver historial de tiempo'}
+                        aria-label={`Tiempo registrado: ${v.total}. Ver historial`}
+                        className="link-btn"
+                        style={{ border: 0, background: 'transparent', padding: 0, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: v.over ? C.overRed : C.ink, fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        {v.hasPrior ? `Σ ${v.total}` : v.total}
+                      </button>
                     </div>
                   </div>
                 );

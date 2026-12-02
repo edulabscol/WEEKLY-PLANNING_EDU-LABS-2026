@@ -15,7 +15,18 @@ export const STATUSES: readonly StatusMeta[] = [
   { k: 'review', l: 'En revisión', c: '#FFC20E', bg: '#FFF3CF', t: '#7A5A00' },
   { k: 'blocked', l: 'Bloqueada', c: '#E6195F', bg: '#FDE4ED', t: '#A10F43' },
   { k: 'done', l: 'Completada', c: '#7DBA1F', bg: '#ECF6DE', t: '#47740A' },
+  { k: 'closed', l: 'Cerrada', c: '#1E1A24', bg: '#1E1A24', t: '#FFFFFF' },
 ];
+
+/** Estados que finalizan una tarea: Completada (se hizo) y Cerrada (no se hará, p. ej. proyecto cancelado). */
+export const FINISHED_STATUSES: readonly TaskStatus[] = ['done', 'closed'];
+
+export function isFinished(status: TaskStatus): boolean {
+  return FINISHED_STATUSES.includes(status);
+}
+
+/** Sprints futuros en los que se pueden dejar tareas en borrador. */
+export const PLAN_AHEAD_WEEKS = 4;
 
 export const STATUS_KEYS: readonly TaskStatus[] = STATUSES.map((s) => s.k);
 
@@ -61,6 +72,7 @@ export const DEFAULT_PROGRESS: Record<TaskStatus, number> = {
   review: 90,
   blocked: 30,
   done: 100,
+  closed: 0,
 };
 
 /** Orden de las filas en la vista de lista. */
@@ -70,12 +82,14 @@ export const STATUS_ORDER: Record<TaskStatus, number> = {
   review: 2,
   todo: 3,
   done: 4,
+  closed: 5,
 };
 
 export const LIMITS = {
   taskName: 200,
   description: 5000,
   project: 120,
+  clientName: 120,
   requestedBy: 120,
   delayReason: 1000,
   userName: 80,

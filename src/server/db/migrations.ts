@@ -9,6 +9,17 @@ export interface Migration {
   id: number;
   name: string;
   sql: string;
+  /** Pasos que no se pueden expresar en SQL plano (se ejecutan después de `sql`, en la misma transacción). */
+  run?: (db: MigrationDb) => Promise<void>;
+}
+
+/** Lo mínimo que una migración con código necesita de la base. */
+export interface MigrationDb {
+  exec(sql: string): Promise<void>;
+  get<T>(sql: string): Promise<T | undefined>;
+  run(sql: string, params: Record<string, string>): Promise<unknown>;
+  /** Solo SQLite: activa o desactiva el modo defensivo (ver SqliteDatabase.setDefensive). */
+  setDefensive?: (on: boolean) => void;
 }
 
 export const POSTGRES_MIGRATIONS: readonly Migration[] = [
@@ -169,6 +180,38 @@ ALTER TABLE weeks ADD CONSTRAINT weeks_name_chk CHECK (char_length(btrim(name)) 
 COMMENT ON COLUMN weeks.name IS 'Nombre visible del sprint (editable por Coordinación).';
 `,
   },
+  {
+    id: 3,
+    name: 'clientes_cerrado_borradores',
+    sql: `
+-- v1.4.0. Solo agrega: no borra ni reescribe datos existentes.
+-- 1) Catálogo de clientes que cualquier colaborador puede ampliar (datos normalizados para los informes).
+CREATE TABLE clients (
+  id         uuid         PRIMARY KEY,
+  name       varchar(120) NOT NULL,
+  active     boolean      NOT NULL DEFAULT true,
+  created_by uuid         REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz  NOT NULL DEFAULT now(),
+  updated_at timestamptz  NOT NULL DEFAULT now(),
+  CONSTRAINT clients_name_chk CHECK (char_length(btrim(name)) BETWEEN 1 AND 120)
+);
+CREATE UNIQUE INDEX clients_name_uq ON clients (lower(btrim(name)));
+COMMENT ON TABLE clients IS 'Clientes. Se archivan (active=false), no se borran, para conservar el historial.';
+ALTER TABLE tasks ADD COLUMN client_id uuid REFERENCES clients(id) ON DELETE SET NULL;
+CREATE INDEX tasks_client_idx ON tasks(client_id) WHERE client_id IS NOT NULL;
+COMMENT ON COLUMN tasks.project IS 'Cliente escrito a mano (si no se eligió uno del catálogo en client_id).';
+-- 2) Estado "Cerrada": finaliza una tarea que no se ejecutará (p. ej. proyecto cancelado). Conserva su avance.
+ALTER TABLE tasks DROP CONSTRAINT tasks_status_chk;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_chk CHECK (status IN ('todo', 'doing', 'review', 'blocked', 'done', 'closed'));
+ALTER TABLE tasks DROP CONSTRAINT tasks_done_progress_chk;
+ALTER TABLE tasks ADD CONSTRAINT tasks_done_progress_chk CHECK ((status = 'done') = (progress = 100) OR status = 'closed');
+-- 3) Borradores de sprints futuros: la semana existe solo para guardar tareas planeadas por adelantado.
+ALTER TABLE weeks ADD COLUMN draft boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN weeks.draft IS 'true = sprint aún no creado; solo guarda tareas en borrador (hasta 4 semanas adelante).';
+-- 4) Historial de una tarea entre sprints (cadena carried_from_task).
+CREATE INDEX tasks_carried_from_idx ON tasks(carried_from_task) WHERE carried_from_task IS NOT NULL;
+`,
+  },
 ];
 
 export const SQLITE_MIGRATIONS: readonly Migration[] = [
@@ -320,6 +363,53 @@ CREATE INDEX audit_log_entity_idx ON audit_log(entity, entity_id);
 ALTER TABLE weeks ADD COLUMN name TEXT NOT NULL DEFAULT 'Sprint' CONSTRAINT weeks_name_chk CHECK (length(trim(name)) BETWEEN 1 AND 60);
 UPDATE weeks SET name = 'Sprint ' || (SELECT count(*) FROM weeks w2 WHERE w2.monday < weeks.monday);
 `,
+  },
+  {
+    id: 3,
+    name: 'clientes_cerrado_borradores',
+    sql: `
+CREATE TABLE clients (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  active     INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CONSTRAINT clients_name_chk   CHECK (length(trim(name)) BETWEEN 1 AND 120),
+  CONSTRAINT clients_active_chk CHECK (active IN (0, 1))
+);
+CREATE UNIQUE INDEX clients_name_uq ON clients (lower(trim(name)));
+ALTER TABLE tasks ADD COLUMN client_id TEXT REFERENCES clients(id) ON DELETE SET NULL;
+CREATE INDEX tasks_client_idx ON tasks(client_id) WHERE client_id IS NOT NULL;
+ALTER TABLE weeks ADD COLUMN draft INTEGER NOT NULL DEFAULT 0 CONSTRAINT weeks_draft_chk CHECK (draft IN (0, 1));
+CREATE INDEX tasks_carried_from_idx ON tasks(carried_from_task) WHERE carried_from_task IS NOT NULL;
+`,
+    // SQLite no permite cambiar un CHECK con ALTER TABLE. Reconstruir "tasks" exigiría desactivar las claves
+    // foráneas; en su lugar se amplía la regla en el esquema guardado (procedimiento documentado por SQLite
+    // para cambios que no alteran el formato en disco) y se valida el resultado.
+    run: async (db) => {
+      const before = await db.get<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'tasks'");
+      const oldStatus = "CHECK (status IN ('todo', 'doing', 'review', 'blocked', 'done'))";
+      const oldDone = "CHECK ((status = 'done') = (progress = 100))";
+      if (!before || !before.sql.includes(oldStatus) || !before.sql.includes(oldDone)) throw new Error('Migración 3: el esquema de tasks no es el esperado.');
+      const next = before.sql
+        .replace(oldStatus, "CHECK (status IN ('todo', 'doing', 'review', 'blocked', 'done', 'closed'))")
+        .replace(oldDone, "CHECK ((status = 'done') = (progress = 100) OR status = 'closed')");
+      const version = (await db.get<{ schema_version: number }>('PRAGMA schema_version'))?.schema_version ?? 0;
+      db.setDefensive?.(false);
+      await db.exec('PRAGMA writable_schema = ON');
+      try {
+        await db.run("UPDATE sqlite_schema SET sql = $sql WHERE type = 'table' AND name = 'tasks'", { sql: next });
+        // PRAGMA no admite parámetros; el valor es un entero leído de la propia base.
+        const nextVersion = Math.trunc(Number(version)) + 1;
+        await db.exec('PRAGMA schema_version = ' + String(nextVersion));
+      } finally {
+        await db.exec('PRAGMA writable_schema = OFF');
+        db.setDefensive?.(true);
+      }
+      const check = await db.get<{ integrity_check: string }>('PRAGMA integrity_check');
+      if (check?.integrity_check !== 'ok') throw new Error(`Migración 3: integridad ${check?.integrity_check ?? 'desconocida'}`);
+    },
   },
 ];
 

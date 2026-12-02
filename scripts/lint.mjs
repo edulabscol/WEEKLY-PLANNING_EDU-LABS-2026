@@ -65,7 +65,7 @@ for (const file of files) {
       if (/(db|raw)\.(prepare|run|get|all|exec)$/.test(callee) && node.arguments[0] && ts.isTemplateExpression(node.arguments[0])) {
         // Solo se permiten interpolaciones de fragmentos internos (columnas/marcadores), nunca valores.
         const tpl = node.arguments[0].getText(sf);
-        if (/\$\{(?!sets\.join|names\.join|ASSIGNEE_SQL|WEEK_COLS|TASK_COLS|quoteIdent\(|opts\.includeDeleted|COLUMN|cols|sp\})/.test(tpl)) report(file, node, sf, 'no-sql-concat');
+        if (/\$\{(?!sets\.join|names\.join|ASSIGNEE_SQL|WEEK_COLS|TASK_COLS|CLIENT_COLS|this\.#chainSql\(|quoteIdent\(|opts\.includeDeleted|COLUMN|cols|sp\})/.test(tpl)) report(file, node, sf, 'no-sql-concat');
       }
     }
     if (ts.isNewExpression(node) && node.expression.getText(sf) === 'Function') report(file, node, sf, 'no-eval');

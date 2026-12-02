@@ -100,6 +100,7 @@ export async function migrate(db: Database, migrations: readonly Migration[] = m
     for (const m of pending) {
       await db.transaction(async () => {
         await db.exec(m.sql);
+        if (m.run) await m.run(db);
         await db.run('INSERT INTO schema_migrations (id, name) VALUES ($id, $name)', { id: m.id, name: m.name });
       });
     }

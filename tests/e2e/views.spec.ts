@@ -30,6 +30,7 @@ test.describe('Vistas, búsqueda y filtros', () => {
   });
 
   test('filtra por persona del equipo', async ({ page }) => {
+    await expect(page.getByTestId('task-row').first()).toBeVisible();
     const all = await page.getByTestId('task-row').count();
     await page.getByRole('button', { name: 'Wilson', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Wilson', exact: true })).toHaveAttribute('aria-pressed', 'true');

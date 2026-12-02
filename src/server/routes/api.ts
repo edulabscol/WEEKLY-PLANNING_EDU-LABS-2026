@@ -2,6 +2,7 @@ import type { BootstrapDTO } from '../../shared/types.ts';
 import {
   addTimeSchema,
   changePasswordSchema,
+  createClientSchema,
   createTaskSchema,
   createUserSchema,
   createWeekSchema,
@@ -10,6 +11,7 @@ import {
   loginSchema,
   settingsSchema,
   startTimerSchema,
+  updateClientSchema,
   updateTaskSchema,
   updateUserSchema,
   upsertAssigneeSchema,
@@ -22,6 +24,7 @@ import { SESSION_COOKIE } from '../http/util.ts';
 import { toPublicUser } from '../repositories/users.ts';
 import { requireAdmin, type SettingsService, type UsersService } from '../services/admin.ts';
 import type { AuthService } from '../services/auth.ts';
+import type { ClientsService } from '../services/clients.ts';
 import { isAdmin, type ServiceContext } from '../services/context.ts';
 import type { TasksService, WeeksService } from '../services/planner.ts';
 
@@ -32,6 +35,7 @@ export interface Services {
   tasks: TasksService;
   settings: SettingsService;
   users: UsersService;
+  clients: ClientsService;
   loginLimiter: RateLimiter;
   version: string;
 }
@@ -117,6 +121,8 @@ export function buildApiRouter(s: Services): Router {
       team: await s.users.team(),
       weeks: await s.weeks.listIds(),
       weekNames: await s.weeks.names(),
+      plannedWeeks: await s.weeks.plannedIds(),
+      clients: await s.clients.list(),
       timer: await s.tasks.getTimer(actor),
     };
     return { body };
@@ -125,7 +131,7 @@ export function buildApiRouter(s: Services): Router {
   // ------------------------------------------------------------ semanas
   r.add('GET', '/api/weeks', async (c) => {
     c.actor();
-    return { body: { weeks: await s.weeks.listIds(), weekNames: await s.weeks.names(), currentWeekId: s.weeks.currentWeekId() } };
+    return { body: { weeks: await s.weeks.listIds(), weekNames: await s.weeks.names(), plannedWeeks: await s.weeks.plannedIds(), currentWeekId: s.weeks.currentWeekId() } };
   });
 
   r.add('GET', '/api/weeks/:weekId', async (c) => ({ body: await s.weeks.getWeek(weekParam(c), c.actor()) }));
@@ -175,6 +181,31 @@ export function buildApiRouter(s: Services): Router {
   r.add('POST', '/api/tasks/:id/time', async (c) => {
     const actor = c.actor();
     return { body: await s.tasks.addTime(c.params.id ?? '', parse(addTimeSchema.parse(c.body)), actor) };
+  });
+
+  r.add('GET', '/api/tasks/:id/time', async (c) => ({ body: await s.tasks.timeHistory(c.params.id ?? '', c.actor()) }));
+
+  r.add('DELETE', '/api/tasks/:id/time/:entryId', async (c) => {
+    const actor = c.actor();
+    const entryId = Number(c.params.entryId);
+    if (!Number.isSafeInteger(entryId) || entryId <= 0) throw badRequest('Registro de tiempo inválido.');
+    return { body: await s.tasks.deleteTimeEntry(c.params.id ?? '', entryId, actor) };
+  });
+
+  // ------------------------------------------------------------ clientes
+  r.add('GET', '/api/clients', async (c) => {
+    c.actor();
+    return { body: { clients: await s.clients.list() } };
+  });
+
+  r.add('POST', '/api/clients', async (c) => {
+    const actor = c.actor();
+    return { status: 201, body: await s.clients.create(parse(createClientSchema.parse(c.body)).name, actor) };
+  });
+
+  r.add('PATCH', '/api/clients/:id', async (c) => {
+    const actor = c.actor();
+    return { body: await s.clients.update(c.params.id ?? '', parse(updateClientSchema.parse(c.body)), actor) };
   });
 
   // ------------------------------------------------------------ cronómetro

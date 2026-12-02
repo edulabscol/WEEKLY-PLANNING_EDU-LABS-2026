@@ -61,13 +61,26 @@ export function Spinner({ label = 'Cargando…' }: { label?: string }) {
 }
 
 /** Modal accesible: cierra con Esc o clic fuera, y enfoca el contenido al abrir. */
-export function Modal({ title, onClose, children, maxWidth = 480, labelledBy }: { title?: string; onClose: () => void; children: ReactNode; maxWidth?: number; labelledBy?: string }) {
+export function Modal({ title, onClose, children, maxWidth = 480, labelledBy, closeOnEsc = false }: { title?: string; onClose: () => void; children: ReactNode; maxWidth?: number; labelledBy?: string; closeOnEsc?: boolean }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     return () => prev?.focus?.();
   }, []);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!closeOnEsc) return undefined;
+    // Captura Esc antes que el detalle de la tarea (que esté debajo) aunque el foco haya quedado fuera del diálogo.
+    const onKey = (e: globalThis.KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [closeOnEsc]);
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(30,26,36,.32)', zIndex: 50, display: 'grid', placeItems: 'center', padding: 16 }}>
       <div

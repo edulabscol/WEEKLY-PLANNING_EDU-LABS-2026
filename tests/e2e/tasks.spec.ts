@@ -12,7 +12,7 @@ test.describe('Tareas: crear, consultar, editar y eliminar', () => {
     await expect(drawer.getByText('Borrador')).toBeVisible();
     await drawer.getByLabel('Nombre de la tarea').fill(name);
     await expect(drawer.getByText('✓ Guardado')).toBeVisible();
-    await drawer.getByLabel('Proyecto').fill('FUCS');
+    await drawer.getByLabel('Cliente', { exact: true }).selectOption({ label: 'FUCS' });
     await drawer.getByRole('button', { name: 'Alta', exact: true }).click();
     await drawer.getByRole('button', { name: 'Agregar a Yerson como responsable' }).click();
     await expect(drawer.getByTestId('assignee-row')).toHaveCount(1);
@@ -72,14 +72,26 @@ test.describe('Tareas: crear, consultar, editar y eliminar', () => {
     await expect(drawer.getByText('Vencida', { exact: true })).toBeVisible();
     await expect(drawer.getByText('Justificación del retraso')).toBeVisible();
     await drawer.getByLabel('Tarea adicional que causó el retraso').selectOption({ label: 'Integración SSO con Office 365' });
-    await drawer.getByLabel('Descripción').fill('Rúbricas de los módulos 1 a 3.\nEntregar en PDF.');
+    const desc = drawer.getByRole('textbox', { name: 'Descripción' });
+    await desc.click();
+    await page.keyboard.type('Rúbricas de los módulos 1 a 3.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Entregar en ');
+    // Negrita con Ctrl + B.
+    await page.keyboard.press('Control+B');
+    await page.keyboard.type('PDF');
+    await page.keyboard.press('Control+B');
+    await page.keyboard.type('.');
+    await desc.blur();
     await closeDrawer(page);
     await expect(row(page, name)).toContainText('En revisión');
     await expect(row(page, name)).toContainText('vencida');
     await expect(row(page, name)).toContainText('Retraso justificado');
     await page.reload();
     await openTask(page, name);
-    await expect(page.getByTestId('task-drawer').getByLabel('Descripción')).toHaveValue('Rúbricas de los módulos 1 a 3.\nEntregar en PDF.');
+    const saved = page.getByTestId('task-drawer').getByRole('textbox', { name: 'Descripción' });
+    await expect(saved).toHaveText(/Rúbricas de los módulos 1 a 3\.\s*Entregar en PDF\./);
+    await expect(saved.locator('strong')).toHaveText('PDF');
     await closeDrawer(page);
   });
 

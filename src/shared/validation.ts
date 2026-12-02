@@ -266,10 +266,23 @@ export const renameWeekSchema = object({
   name: text({ min: 1, max: 60, label: 'El nombre del sprint' }),
 });
 
+export const createClientSchema = object({
+  name: text({ min: 1, max: LIMITS.clientName, label: 'El nombre del cliente' }),
+});
+
+export const updateClientSchema = object(
+  {
+    name: optional(text({ min: 1, max: LIMITS.clientName, label: 'El nombre del cliente' })),
+    active: optional(bool()),
+  },
+  { requireOne: true },
+);
+
 export const createTaskSchema = object({
   type: taskType,
   name: text({ min: 1, max: LIMITS.taskName, label: 'El nombre' }),
   description: optional(text({ max: LIMITS.description, multiline: true })),
+  clientId: optional(idOrNull()),
   project: optional(text({ max: LIMITS.project })),
   requestedBy: optional(text({ max: LIMITS.requestedBy })),
   status: optional(taskStatus),
@@ -284,6 +297,7 @@ export const updateTaskSchema = object(
     type: optional(taskType),
     name: optional(text({ min: 1, max: LIMITS.taskName, label: 'El nombre' })),
     description: optional(text({ max: LIMITS.description, multiline: true })),
+    clientId: optional(idOrNull()),
     project: optional(text({ max: LIMITS.project })),
     requestedBy: optional(text({ max: LIMITS.requestedBy })),
     status: optional(taskStatus),

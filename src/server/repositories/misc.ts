@@ -48,42 +48,45 @@ export class WeeksRepository {
   }
 
   async listIds(): Promise<string[]> {
-    return (await this.#db.all<{ id: string }>('SELECT id FROM weeks ORDER BY monday')).map((r) => r.id);
+    return (await this.#db.all<{ id: string }>('SELECT id FROM weeks WHERE NOT draft ORDER BY monday')).map((r) => r.id);
   }
 
   /** Nombre de cada sprint, por id de semana. */
   async names(): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    for (const r of await this.#db.all<{ id: string; name: string }>('SELECT id, name FROM weeks ORDER BY monday')) out[r.id] = r.name;
+    for (const r of await this.#db.all<{ id: string; name: string }>('SELECT id, name FROM weeks WHERE NOT draft ORDER BY monday')) out[r.id] = r.name;
     return out;
   }
 
   async count(): Promise<number> {
-    return Number((await this.#db.get<{ n: number }>('SELECT count(*) AS n FROM weeks'))?.n ?? 0);
+    return Number((await this.#db.get<{ n: number }>('SELECT count(*) AS n FROM weeks WHERE NOT draft'))?.n ?? 0);
   }
 
   async rename(id: string, name: string): Promise<boolean> {
-    return (await this.#db.run('UPDATE weeks SET name = $name WHERE id = $id', { id, name })).changes > 0;
+    return (await this.#db.run('UPDATE weeks SET name = $name WHERE id = $id AND NOT draft', { id, name })).changes > 0;
   }
 
   async get(id: string): Promise<WeekDTO | undefined> {
-    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks WHERE id = $id`, { id });
+    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks WHERE id = $id AND NOT draft`, { id });
     return r ? toWeek(r) : undefined;
   }
 
   async latest(): Promise<WeekDTO | undefined> {
-    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks ORDER BY monday DESC LIMIT 1`);
+    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks WHERE NOT draft ORDER BY monday DESC LIMIT 1`);
     return r ? toWeek(r) : undefined;
   }
 
   async latestBefore(monday: string): Promise<WeekDTO | undefined> {
-    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks WHERE monday < $monday ORDER BY monday DESC LIMIT 1`, { monday });
+    const r = await this.#db.get<WeekRow>(`SELECT ${WEEK_COLS} FROM weeks WHERE monday < $monday AND NOT draft ORDER BY monday DESC LIMIT 1`, { monday });
     return r ? toWeek(r) : undefined;
   }
 
   /** Inserta el tablero; si no se da nombre, se numera como el siguiente sprint ("Sprint 0", "Sprint 1", …). */
   async insert(w: { id: string; isoYear: number; isoWeek: number; monday: string; createdBy: string | null; name?: string }, now: string): Promise<void> {
     const name = w.name ?? defaultSprintName(await this.count());
+    // Si la semana ya tenía tareas en borrador, se convierte en sprint conservando esas tareas.
+    const promoted = await this.#db.run('UPDATE weeks SET draft = $no, name = $name, created_by = $by, created_at = $now WHERE id = $id AND draft', { no: false, name, id: w.id, by: w.createdBy, now });
+    if (promoted.changes > 0) return;
     await this.#db.run('INSERT INTO weeks (id, iso_year, iso_week, monday, name, created_by, created_at) VALUES ($id, $y, $w, $monday, $name, $by, $now)', {
       name,
       id: w.id,
@@ -93,6 +96,27 @@ export class WeeksRepository {
       by: w.createdBy,
       now,
     });
+  }
+
+  /** ¿La semana existe solo como borrador (sprint sin crear)? */
+  async isDraft(id: string): Promise<boolean> {
+    return !!(await this.#db.get<{ id: string }>('SELECT id FROM weeks WHERE id = $id AND draft', { id }));
+  }
+
+  /** Crea (si no existe) la semana en borrador que guarda las tareas planeadas por adelantado. */
+  async ensureDraft(w: { id: string; isoYear: number; isoWeek: number; monday: string; createdBy: string | null }, now: string): Promise<void> {
+    await this.#db.run(
+      `INSERT INTO weeks (id, iso_year, iso_week, monday, name, draft, created_by, created_at) VALUES ($id, $y, $w, $monday, 'Borrador', $yes, $by, $now)
+       ON CONFLICT (id) DO NOTHING`,
+      { id: w.id, y: w.isoYear, w: w.isoWeek, monday: w.monday, yes: true, by: w.createdBy, now },
+    );
+  }
+
+  /** Semanas en borrador que tienen al menos una tarea. */
+  async plannedIds(): Promise<string[]> {
+    return (
+      await this.#db.all<{ id: string }>('SELECT w.id FROM weeks w WHERE w.draft AND EXISTS (SELECT 1 FROM tasks t WHERE t.week_id = w.id AND t.deleted_at IS NULL) ORDER BY w.monday')
+    ).map((r) => r.id);
   }
 }
 

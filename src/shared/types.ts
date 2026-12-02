@@ -1,6 +1,6 @@
 // Tipos de dominio compartidos entre cliente y servidor.
 
-export type TaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done';
+export type TaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done' | 'closed';
 export type Priority = 'alta' | 'media' | 'baja';
 export type TaskType = 'plan' | 'extra';
 export type Role = 'admin' | 'member';
@@ -23,7 +23,31 @@ export interface UserDTO {
 export interface AssigneeDTO {
   userId: string;
   estimateMinutes: number;
+  /** Tiempo registrado en este sprint. */
   realSeconds: number;
+  /** Tiempo que la persona registró en esta misma tarea en sprints anteriores. */
+  priorSeconds: number;
+}
+
+export interface ClientDTO {
+  id: string;
+  name: string;
+  active: boolean;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface TimeEntryDTO {
+  id: number;
+  taskId: string;
+  weekId: string;
+  userId: string;
+  seconds: number;
+  source: TimeSource;
+  createdBy: string | null;
+  createdAt: string;
+  /** Se puede borrar (corrección): registro de este sprint hecho por la persona o por Coordinación. */
+  canDelete: boolean;
 }
 
 export interface TaskDTO {
@@ -32,6 +56,8 @@ export interface TaskDTO {
   type: TaskType;
   name: string;
   description: string;
+  /** Cliente del catálogo; si es null, `project` guarda el cliente escrito a mano. */
+  clientId: string | null;
   project: string;
   requestedBy: string;
   status: TaskStatus;
@@ -46,6 +72,10 @@ export interface TaskDTO {
   createdAt: string;
   updatedAt: string;
   assignees: AssigneeDTO[];
+  /** Semanas (sprints) por las que ha pasado la tarea, de la más antigua a la actual. */
+  sprintTrail: string[];
+  /** Tiempo total registrado en sprints anteriores (todas las personas). */
+  priorSeconds: number;
 }
 
 export interface WeekDTO {
@@ -72,6 +102,8 @@ export interface WeekResponse {
   tasks: TaskDTO[];
   previous: { weekId: string; pending: PendingTaskDTO[] } | null;
   canCreate: boolean;
+  /** El sprint aún no existe pero admite tareas en borrador (hasta PLAN_AHEAD_WEEKS adelante). */
+  canPlan: boolean;
 }
 
 export interface TimerDTO {
@@ -98,6 +130,9 @@ export interface BootstrapDTO {
   weeks: string[];
   /** Nombre del sprint de cada semana con tablero. */
   weekNames: Record<string, string>;
+  /** Semanas futuras (sin sprint) que ya tienen tareas en borrador. */
+  plannedWeeks: string[];
+  clients: ClientDTO[];
   timer: TimerDTO | null;
 }
 

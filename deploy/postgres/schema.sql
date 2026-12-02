@@ -149,3 +149,31 @@ ALTER TABLE weeks ADD COLUMN name varchar(60) NOT NULL DEFAULT 'Sprint';
 UPDATE weeks SET name = 'Sprint ' || (SELECT count(*) FROM weeks w2 WHERE w2.monday < weeks.monday);
 ALTER TABLE weeks ADD CONSTRAINT weeks_name_chk CHECK (char_length(btrim(name)) BETWEEN 1 AND 60);
 COMMENT ON COLUMN weeks.name IS 'Nombre visible del sprint (editable por Coordinación).';
+
+-- ---------------------------------------------------------------- migración 3: clientes_cerrado_borradores
+-- v1.4.0. Solo agrega: no borra ni reescribe datos existentes.
+-- 1) Catálogo de clientes que cualquier colaborador puede ampliar (datos normalizados para los informes).
+CREATE TABLE clients (
+  id         uuid         PRIMARY KEY,
+  name       varchar(120) NOT NULL,
+  active     boolean      NOT NULL DEFAULT true,
+  created_by uuid         REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz  NOT NULL DEFAULT now(),
+  updated_at timestamptz  NOT NULL DEFAULT now(),
+  CONSTRAINT clients_name_chk CHECK (char_length(btrim(name)) BETWEEN 1 AND 120)
+);
+CREATE UNIQUE INDEX clients_name_uq ON clients (lower(btrim(name)));
+COMMENT ON TABLE clients IS 'Clientes. Se archivan (active=false), no se borran, para conservar el historial.';
+ALTER TABLE tasks ADD COLUMN client_id uuid REFERENCES clients(id) ON DELETE SET NULL;
+CREATE INDEX tasks_client_idx ON tasks(client_id) WHERE client_id IS NOT NULL;
+COMMENT ON COLUMN tasks.project IS 'Cliente escrito a mano (si no se eligió uno del catálogo en client_id).';
+-- 2) Estado "Cerrada": finaliza una tarea que no se ejecutará (p. ej. proyecto cancelado). Conserva su avance.
+ALTER TABLE tasks DROP CONSTRAINT tasks_status_chk;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_chk CHECK (status IN ('todo', 'doing', 'review', 'blocked', 'done', 'closed'));
+ALTER TABLE tasks DROP CONSTRAINT tasks_done_progress_chk;
+ALTER TABLE tasks ADD CONSTRAINT tasks_done_progress_chk CHECK ((status = 'done') = (progress = 100) OR status = 'closed');
+-- 3) Borradores de sprints futuros: la semana existe solo para guardar tareas planeadas por adelantado.
+ALTER TABLE weeks ADD COLUMN draft boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN weeks.draft IS 'true = sprint aún no creado; solo guarda tareas en borrador (hasta 4 semanas adelante).';
+-- 4) Historial de una tarea entre sprints (cadena carried_from_task).
+CREATE INDEX tasks_carried_from_idx ON tasks(carried_from_task) WHERE carried_from_task IS NOT NULL;

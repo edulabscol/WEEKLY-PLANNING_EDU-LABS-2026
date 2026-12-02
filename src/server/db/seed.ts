@@ -111,6 +111,14 @@ export async function seedDemo(ctx: ServiceContext, opts: SeedOptions): Promise<
     await ctx.settings.set('capacityHours', '40', now);
     await ctx.settings.set('defaultView', 'lista', now);
 
+    // Catálogo de clientes con los proyectos del ejemplo.
+    const clientIds = new Map<string, string>();
+    for (const name of [...new Set([...W44, ...W45].map((t) => t.project).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'))) {
+      const cid = randomUUID();
+      clientIds.set(name, cid);
+      await ctx.clients.insert({ id: cid, name, createdBy: ids.admin }, now);
+    }
+    const prevByName = new Map<string, string>();
     for (const weekId of [previous, current]) {
       const { year, week } = parseWeekId(weekId);
       await ctx.weeks.insert({ id: weekId, isoYear: year, isoWeek: week, monday: mondayOf(weekId), createdBy: ids.admin }, now);
@@ -132,14 +140,15 @@ export async function seedDemo(ctx: ServiceContext, opts: SeedOptions): Promise<
             type: t.type,
             name: t.name,
             description: '',
-            project: t.project,
+            clientId: clientIds.get(t.project) ?? null,
+            project: clientIds.has(t.project) ? '' : t.project,
             requestedBy: t.requestedBy ?? '',
             status: t.status,
             priority: t.prio,
             progress,
             dueDate: shift(t.due),
             carriedFromWeek: t.carried ? previous : null,
-            carriedFromTask: null,
+            carriedFromTask: t.carried ? (prevByName.get(t.name) ?? null) : null,
             createdBy: ids.admin,
           },
           now,
@@ -149,6 +158,7 @@ export async function seedDemo(ctx: ServiceContext, opts: SeedOptions): Promise<
           if (real > 0) await ctx.tasks.addTime({ taskId: id, userId: ids[p], seconds: Math.round(real * 3600), source: 'seed', createdBy: ids.admin }, now);
         }
         created.push({ id, t });
+        if (weekId === previous) prevByName.set(t.name, id);
       }
       for (const { id, t } of created) {
         const changes: { movedToWeek?: string; delayByTaskId?: string; delayReason?: string } = {};

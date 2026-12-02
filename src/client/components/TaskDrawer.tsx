@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState, type FocusEvent } from 'react';
-import { LIMITS, PRIORITIES, QUICK_ADD_MINUTES, STATUSES, statusMeta } from '../../shared/constants.ts';
-import { estimateMinutes, formatMinutes, formatQuickAdd, formatSeconds, isOverdue, realSeconds, splitHM } from '../../shared/rules.ts';
+import { LIMITS, PRIORITIES, STATUSES, statusMeta } from '../../shared/constants.ts';
+import { estimateMinutes, formatMinutes, formatSeconds, isOverdue, realSeconds, splitHM } from '../../shared/rules.ts';
 import type { AssigneeDTO, TaskDTO, TaskStatus } from '../../shared/types.ts';
 import { DRAFT_ID, type Planner } from '../hooks/usePlanner.ts';
 import { useDebouncedCallback } from '../lib/hooks.ts';
 import { personFor } from '../lib/taskView.ts';
+import { ClientPicker } from './Clients.tsx';
+import { RichText } from './RichText.tsx';
+import { SprintTrail } from './SprintTrail.tsx';
 import { Avatar, C, inputStyle, LEXEND } from './ui.tsx';
 
-type TextField = 'name' | 'project' | 'requestedBy' | 'description' | 'delayReason';
+type TextField = 'name' | 'requestedBy' | 'description' | 'delayReason';
+const MAX: Record<TextField, number> = { name: LIMITS.taskName, requestedBy: LIMITS.requestedBy, description: LIMITS.description, delayReason: LIMITS.delayReason };
 
 export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; width: string }) {
   const isDraft = task.id === DRAFT_ID;
-  const [text, setText] = useState<Record<TextField, string>>({ name: task.name, project: task.project, requestedBy: task.requestedBy, description: task.description, delayReason: task.delayReason });
+  const [text, setText] = useState<Record<TextField, string>>({ name: task.name, requestedBy: task.requestedBy, description: task.description, delayReason: task.delayReason });
   const [nameErr, setNameErr] = useState(false);
   const panelRef = useRef<HTMLElement | null>(null);
   const nameRef = useRef<HTMLTextAreaElement | null>(null);
@@ -22,6 +26,7 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
     const t = taskRef.current;
     if (t.id === DRAFT_ID) return;
     if (field === 'name' && !value.trim()) return;
+    if (value.length > MAX[field]) return;
     const v = field === 'name' ? value.trim() : value;
     if (t[field] === v) return;
     void p.patchTask(t, { [field]: v }, { optimistic: false });
@@ -77,9 +82,12 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
   const st = statusMeta(task.status);
   const est = estimateMinutes(task);
   const real = realSeconds(task);
+  const total = task.priorSeconds + real;
+  // Sprint aún no creado: la tarea es un borrador de planeación (sin estado, avance ni tiempo).
+  const planning = !isDraft ? !!p.week && !p.week.exists && p.week.weekId === task.weekId : p.planning;
   const overdue = isOverdue(task, p.today);
   const canDelete = isDraft || p.isAdmin || task.createdBy === p.me.id;
-  const showDelay = task.type === 'plan' && (overdue || !!task.carriedFromWeek || task.status === 'blocked' || !!task.delayByTaskId);
+  const showDelay = !planning && task.type === 'plan' && (overdue || !!task.carriedFromWeek || task.status === 'blocked' || !!task.delayByTaskId);
   const delayOpts = p.liveTasks.filter((t) => t.type === 'extra' && t.id !== task.id);
   const addable = p.team.filter((u) => !task.assignees.some((a) => a.userId === u.id));
   const label = { color: C.muted, fontWeight: 700 };
@@ -114,7 +122,8 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
               </button>
             ))}
           </div>
-          {task.carriedFromWeek && <span style={{ fontSize: 11, fontWeight: 800, color: '#7A5A00', background: '#FFF5D6', borderRadius: 6, padding: '3px 8px' }}>↻ Viene de {p.sprintName(task.carriedFromWeek)}</span>}
+          <SprintTrail p={p} trail={task.sprintTrail} always />
+          {planning && <span style={{ fontSize: 11, fontWeight: 800, color: C.ink2, background: C.soft, borderRadius: 6, padding: '3px 8px' }}>Sprint sin crear</span>}
           <span style={{ flex: 1 }} />
           <span role="status" aria-live="polite" style={{ fontSize: 12, color: C.green, fontWeight: 700 }}>
             {isDraft ? (p.busy ? 'Guardando…' : 'Borrador') : p.saved ? '✓ Guardado' : ''}
@@ -145,27 +154,55 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
           )}
           {isDraft && !text.name.trim() && <div style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>La tarea se guarda automáticamente cuando escribes el nombre.</div>}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '110px minmax(0,1fr)', gap: '12px 14px', alignItems: 'center', marginTop: 18, fontSize: 13 }}>
-            <label htmlFor="d-status" style={label}>
-              Estado
-            </label>
-            <select id="d-status" value={task.status} onChange={(e) => void p.setStatus(task, e.target.value as TaskStatus)} style={{ ...inputStyle, fontWeight: 700, background: st.bg, color: st.t }}>
-              {STATUSES.map((o) => (
-                <option key={o.k} value={o.k}>
-                  {o.l}
-                </option>
-              ))}
-            </select>
-
-            <label htmlFor="d-progress" style={label}>
-              Avance
-            </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <input id="d-progress" type="range" min={0} max={100} step={10} value={task.progress} onChange={(e) => void p.setProgress(task, Number(e.target.value))} style={{ flex: 1, accentColor: C.purple }} />
-              <span data-testid="drawer-progress" style={{ fontFamily: LEXEND, fontWeight: 600, fontSize: 16, width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: task.progress === 100 ? '#47740A' : C.purple }}>
-                {task.progress}%
-              </span>
+          <div style={{ marginTop: 12 }}>
+            <span id="d-desc-label" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: C.muted, marginBottom: 6 }}>
+              Descripción
+            </span>
+            <RichText
+              id="d-desc"
+              label="Descripción"
+              value={text.description}
+              maxLength={LIMITS.description}
+              onChange={(v) => onText('description', v)}
+              onBlur={() => saveText.flush()}
+              placeholder="Entregables, enlaces, criterios de aceptación…"
+              minHeight={72}
+            />
+          </div>
+          {planning && (
+            <div role="note" style={{ marginTop: 14, background: C.soft, borderRadius: 10, padding: '10px 12px', fontSize: 12.5, color: C.ink2 }}>
+              Esta tarea está en el <b>borrador de {p.sprintName(task.weekId)}</b>. Cuando Coordinación cree el sprint pasará al tablero y podrás cambiar su estado y registrar tiempo.
             </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '110px minmax(0,1fr)', gap: '12px 14px', alignItems: 'center', marginTop: 18, fontSize: 13 }}>
+            {!planning && (
+              <>
+                <label htmlFor="d-status" style={label}>
+                  Estado
+                </label>
+                <div>
+                  <select id="d-status" value={task.status} onChange={(e) => void p.setStatus(task, e.target.value as TaskStatus)} style={{ ...inputStyle, fontWeight: 700, background: st.bg, color: st.t }}>
+                    {STATUSES.map((o) => (
+                      <option key={o.k} value={o.k}>
+                        {o.l}
+                      </option>
+                    ))}
+                  </select>
+                  {task.status === 'closed' && <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>Finalizada sin completarse (p. ej. proyecto cancelado). No pasa al siguiente sprint.</div>}
+                </div>
+
+                <label htmlFor="d-progress" style={label}>
+                  Avance
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <input id="d-progress" type="range" min={0} max={100} step={10} value={task.progress} onChange={(e) => void p.setProgress(task, Number(e.target.value))} style={{ flex: 1, accentColor: C.purple }} />
+                  <span data-testid="drawer-progress" style={{ fontFamily: LEXEND, fontWeight: 600, fontSize: 16, width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: task.progress === 100 ? '#47740A' : C.purple }}>
+                    {task.progress}%
+                  </span>
+                </div>
+              </>
+            )}
 
             <span style={label}>Prioridad</span>
             <div role="group" aria-label="Prioridad" style={{ display: 'flex', gap: 6 }}>
@@ -192,10 +229,10 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
               {overdue && <span style={{ fontSize: 12, fontWeight: 800, color: C.pinkDark }}>Vencida</span>}
             </div>
 
-            <label htmlFor="d-project" style={label}>
-              Proyecto
+            <label htmlFor="d-client" style={label}>
+              Cliente
             </label>
-            <input id="d-project" value={text.project} maxLength={LIMITS.project} onChange={(e) => onText('project', e.target.value)} onBlur={() => saveText.flush()} placeholder="Cliente o proyecto" style={inputStyle} />
+            <ClientPicker p={p} task={task} />
 
             {task.type === 'extra' && (
               <>
@@ -210,13 +247,36 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
           <div style={{ marginTop: 24 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <h3 style={{ fontFamily: LEXEND, fontWeight: 600, fontSize: 15, margin: 0 }}>Responsables y tiempo</h3>
-              <span style={{ fontSize: 12, color: C.muted, fontVariantNumeric: 'tabular-nums' }}>
-                Est. <b>{formatMinutes(est)}</b> · Real <b style={{ color: real / 60 > est && est > 0 ? C.overRed : C.ink }}>{formatSeconds(real)}</b>
-              </span>
+              {planning ? (
+                <span style={{ fontSize: 12, color: C.muted, fontVariantNumeric: 'tabular-nums' }}>
+                  Est. <b>{formatMinutes(est)}</b>
+                </span>
+              ) : (
+                <span style={{ fontSize: 12, color: C.muted, fontVariantNumeric: 'tabular-nums', display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  <span>
+                    Est. <b>{formatMinutes(est)}</b>
+                  </span>
+                  ·
+                  <span>
+                    Este sprint <b style={{ color: real / 60 > est && est > 0 ? C.overRed : C.ink }}>{formatSeconds(real)}</b>
+                  </span>
+                  ·
+                  <button
+                    onClick={() => !isDraft && p.openHistory(task.id)}
+                    disabled={isDraft}
+                    data-testid="drawer-total"
+                    title="Ver cuándo y cuánto registró cada persona"
+                    className="link-btn"
+                    style={{ border: 0, background: 'transparent', padding: 0, font: 'inherit', color: C.purple, cursor: isDraft ? 'default' : 'pointer' }}
+                  >
+                    Total <b>{formatSeconds(total)}</b> <span aria-hidden="true">›</span>
+                  </button>
+                </span>
+              )}
             </div>
             <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, marginTop: 10, overflow: 'hidden' }}>
               {task.assignees.map((a, i) => (
-                <AssigneeRow key={a.userId} p={p} task={task} a={a} first={i === 0} isDraft={isDraft} />
+                <AssigneeRow key={a.userId} p={p} task={task} a={a} first={i === 0} isDraft={isDraft} planning={planning} />
               ))}
               {!task.assignees.length && <div style={{ padding: 12, fontSize: 13, color: C.pinkDark }}>Asigna al menos una persona para estimar y registrar tiempo.</div>}
             </div>
@@ -248,34 +308,19 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
                   </option>
                 ))}
               </select>
-              <textarea
-                aria-label="Nota sobre el retraso"
+              <RichText
+                label="Nota sobre el retraso"
                 value={text.delayReason}
                 maxLength={LIMITS.delayReason}
-                onChange={(e) => onText('delayReason', e.target.value)}
+                onChange={(v) => onText('delayReason', v)}
                 onBlur={() => saveText.flush()}
-                rows={2}
                 placeholder="Nota breve (opcional)"
-                style={{ ...inputStyle, width: '100%', marginTop: 8, resize: 'vertical' }}
+                minHeight={48}
+                style={{ marginTop: 8 }}
               />
             </div>
           )}
 
-          <div style={{ marginTop: 24 }}>
-            <label htmlFor="d-desc" style={{ display: 'block', fontFamily: LEXEND, fontWeight: 600, fontSize: 15, marginBottom: 8, color: C.ink }}>
-              Descripción
-            </label>
-            <textarea
-              id="d-desc"
-              value={text.description}
-              maxLength={LIMITS.description}
-              onChange={(e) => onText('description', e.target.value)}
-              onBlur={() => saveText.flush()}
-              rows={4}
-              placeholder="Entregables, enlaces, criterios de aceptación…"
-              style={{ ...inputStyle, width: '100%', padding: 10, lineHeight: 1.5, resize: 'vertical' }}
-            />
-          </div>
         </div>
 
         <div style={{ display: 'flex', gap: 10, padding: '14px 20px', borderTop: `1px solid ${C.line2}` }}>
@@ -294,20 +339,20 @@ export function TaskDrawer({ p, task, width }: { p: Planner; task: TaskDTO; widt
   );
 }
 
-function AssigneeRow({ p, task, a, first, isDraft }: { p: Planner; task: TaskDTO; a: AssigneeDTO; first: boolean; isDraft: boolean }) {
+function AssigneeRow({ p, task, a, first, isDraft, planning }: { p: Planner; task: TaskDTO; a: AssigneeDTO; first: boolean; isDraft: boolean; planning: boolean }) {
   const person = personFor(a.userId, p.team);
   const timerOn = !!p.timer && p.timer.taskId === task.id && p.timer.userId === a.userId;
-  const canLog = p.canLogFor(a.userId) && !isDraft;
+  const canLog = p.canLogFor(a.userId) && !isDraft && !planning;
   const [estH, estM] = splitHM(a.estimateMinutes);
-  const [realH, realM] = splitHM(a.realSeconds / 60);
-  const [edit, setEdit] = useState<Partial<Record<'estH' | 'estM' | 'realH' | 'realM', string>>>({});
+  const [edit, setEdit] = useState<Partial<Record<'estH' | 'estM', string>>>({});
+  const [log, setLog] = useState({ h: '', m: '' });
+  const [logging, setLogging] = useState(false);
   const taskRef = useRef(task);
   taskRef.current = task;
 
-  const commit = useDebouncedCallback((kind: 'est' | 'real', h: number, m: number) => {
+  const commit = useDebouncedCallback((h: number, m: number) => {
     const total = Math.max(0, h) * 60 + Math.max(0, m);
-    if (kind === 'est') void p.assign(taskRef.current, a.userId, { estimateMinutes: Math.min(total, LIMITS.maxEstimateMinutes) });
-    else void p.assign(taskRef.current, a.userId, { realSeconds: Math.min(total * 60, LIMITS.maxRealSeconds) });
+    void p.assign(taskRef.current, a.userId, { estimateMinutes: Math.min(total, LIMITS.maxEstimateMinutes) });
   }, 600);
 
   const num = (s: string | undefined, fallback: number): number => {
@@ -315,80 +360,103 @@ function AssigneeRow({ p, task, a, first, isDraft }: { p: Planner; task: TaskDTO
     const n = parseInt(s, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   };
-  const onNum = (field: 'estH' | 'estM' | 'realH' | 'realM', value: string): void => {
+  const onNum = (field: 'estH' | 'estM', value: string): void => {
     const next = { ...edit, [field]: value };
     setEdit(next);
-    if (field.startsWith('est')) commit.call('est', num(next.estH, estH), num(next.estM, estM));
-    else commit.call('real', num(next.realH, realH), num(next.realM, realM));
+    commit.call(num(next.estH, estH), num(next.estM, estM));
   };
-  // Guarda al salir de los campos de esta persona (no al pasar de horas a minutos).
-  const rowRef = useRef<HTMLDivElement | null>(null);
+  // Guarda al salir de los campos del estimado (no al pasar de horas a minutos).
+  const estRef = useRef<HTMLFieldSetElement | null>(null);
   const onBlur = (e: FocusEvent<HTMLInputElement>): void => {
     const next = e.relatedTarget as Node | null;
-    if (next && rowRef.current?.contains(next)) return;
+    if (next && estRef.current?.contains(next)) return;
     commit.flush();
   };
-  // Al llegar los valores guardados desde el servidor, se descarta la edición local correspondiente.
-  useEffect(() => setEdit((s) => (s.estH === undefined && s.estM === undefined ? s : { realH: s.realH, realM: s.realM })), [a.estimateMinutes]);
-  useEffect(() => setEdit((s) => (s.realH === undefined && s.realM === undefined ? s : { estH: s.estH, estM: s.estM })), [a.realSeconds]);
+  // Al llegar el estimado guardado desde el servidor, se descarta la edición local.
+  useEffect(() => setEdit({}), [a.estimateMinutes]);
+
+  const logMinutes = (parseInt(log.h || '0', 10) || 0) * 60 + (parseInt(log.m || '0', 10) || 0);
+  const logValid = logMinutes > 0 && logMinutes <= LIMITS.maxAddMinutes;
+  const submitLog = async (): Promise<void> => {
+    if (!logValid || logging) return;
+    setLogging(true);
+    const ok = await p.logTime(task, a.userId, logMinutes, 'manual');
+    setLogging(false);
+    if (ok) setLog({ h: '', m: '' });
+  };
+
+  const total = a.priorSeconds + a.realSeconds;
   const over = a.realSeconds / 60 > a.estimateMinutes;
-  const numStyle = { width: 56, border: `1px solid ${C.line}`, borderRadius: 8, padding: '7px 6px', fontSize: 14, fontVariantNumeric: 'tabular-nums' };
-  const realDisabled = !canLog || timerOn;
-  const realTitle = !canLog ? (isDraft ? 'Guarda la tarea para registrar tiempo' : 'Solo puedes registrar tu propio tiempo') : timerOn ? 'Detén el cronómetro para editar' : undefined;
+  const numStyle = { width: 38, height: 34, boxSizing: 'border-box' as const, border: `1px solid ${C.line}`, borderRadius: 8, padding: '0 6px', fontSize: 14, fontVariantNumeric: 'tabular-nums' };
+  const why = !p.canLogFor(a.userId) ? 'Solo puedes registrar tu propio tiempo' : isDraft ? 'Guarda la tarea para registrar tiempo' : undefined;
+  const caption = { fontSize: 11, fontWeight: 800, color: C.muted2, textTransform: 'uppercase' as const, letterSpacing: '.05em', marginBottom: 4, padding: 0 };
 
   return (
-    <div ref={rowRef} data-testid="assignee-row" data-user={person.firstName} style={{ padding: 12, borderTop: first ? undefined : `1px solid ${C.line2}`, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div data-testid="assignee-row" data-user={person.firstName} style={{ padding: 12, borderTop: first ? undefined : `1px solid ${C.line2}`, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Avatar user={person} size={28} ring={false} decorative />
         <span style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{person.name}</span>
-        <button
-          onClick={() => (timerOn ? void p.stopTimer() : void p.startTimer(task, a.userId))}
-          disabled={!canLog}
-          aria-label={timerOn ? 'Detener cronómetro' : `Cronometrar a ${person.firstName}`}
-          title={!canLog ? realTitle : timerOn ? 'Detener cronómetro' : `Cronometrar a ${person.firstName}`}
-          style={{ width: 34, height: 34, borderRadius: '50%', border: 0, cursor: 'pointer', fontSize: 11, background: timerOn ? C.pink : '#F1E9F7', color: timerOn ? '#fff' : C.purple }}
-        >
-          {timerOn ? '■' : '▶'}
-        </button>
+        {!planning && (
+          <button
+            onClick={() => (timerOn ? void p.stopTimer() : void p.startTimer(task, a.userId))}
+            disabled={!canLog}
+            aria-label={timerOn ? 'Detener cronómetro' : `Cronometrar a ${person.firstName}`}
+            title={!canLog ? why : timerOn ? 'Detener cronómetro' : `Cronometrar a ${person.firstName}`}
+            style={{ width: 34, height: 34, borderRadius: '50%', border: 0, cursor: 'pointer', fontSize: 11, background: timerOn ? C.pink : '#F1E9F7', color: timerOn ? '#fff' : C.purple }}
+          >
+            {timerOn ? '■' : '▶'}
+          </button>
+        )}
         <button onClick={() => void p.unassign(task, a.userId)} aria-label={`Quitar a ${person.firstName} como responsable`} title="Quitar" style={{ border: 0, background: 'transparent', color: C.muted2, fontSize: 16, cursor: 'pointer', width: 28 }}>
           ×
         </button>
       </div>
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-          <legend style={{ fontSize: 11, fontWeight: 800, color: C.muted2, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 4, padding: 0 }}>Estimado</legend>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: C.muted }}>
-            <input type="number" min={0} max={200} inputMode="numeric" value={edit.estH ?? String(estH)} onChange={(e) => onNum('estH', e.target.value)} onBlur={onBlur} aria-label={`Estimado horas de ${person.firstName}`} style={numStyle} />
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <fieldset ref={estRef} style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend style={caption}>Estimado</legend>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: C.muted }}>
+            <input className="num-compact" type="number" min={0} max={200} inputMode="numeric" value={edit.estH ?? String(estH)} onChange={(e) => onNum('estH', e.target.value)} onBlur={onBlur} aria-label={`Estimado horas de ${person.firstName}`} style={numStyle} />
             <span>h</span>
-            <input type="number" min={0} max={59} inputMode="numeric" value={edit.estM ?? String(estM)} onChange={(e) => onNum('estM', e.target.value)} onBlur={onBlur} aria-label={`Estimado minutos de ${person.firstName}`} style={numStyle} />
-            <span>min</span>
+            <input className="num-compact" type="number" min={0} max={59} inputMode="numeric" value={edit.estM ?? String(estM)} onChange={(e) => onNum('estM', e.target.value)} onBlur={onBlur} aria-label={`Estimado minutos de ${person.firstName}`} style={numStyle} />
+            <span>m</span>
           </div>
         </fieldset>
-        <fieldset style={{ border: 0, padding: 0, margin: 0 }} title={realTitle}>
-          <legend style={{ fontSize: 11, fontWeight: 800, color: C.muted2, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 4, padding: 0 }}>Real</legend>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: C.muted }}>
-            <input type="number" min={0} inputMode="numeric" disabled={realDisabled} value={edit.realH ?? String(realH)} onChange={(e) => onNum('realH', e.target.value)} onBlur={onBlur} aria-label={`Real horas de ${person.firstName}`} style={{ ...numStyle, fontWeight: 700, color: over ? C.overRed : C.ink }} />
-            <span>h</span>
-            <input type="number" min={0} max={59} inputMode="numeric" disabled={realDisabled} value={edit.realM ?? String(realM)} onChange={(e) => onNum('realM', e.target.value)} onBlur={onBlur} aria-label={`Real minutos de ${person.firstName}`} style={{ ...numStyle, fontWeight: 700, color: over ? C.overRed : C.ink }} />
-            <span>min</span>
-          </div>
-        </fieldset>
-      </div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span style={{ fontSize: 12, color: C.muted, marginRight: 2 }}>Sumar a real:</span>
-        {QUICK_ADD_MINUTES.map((m) => (
-          <button
-            key={m}
-            className="hv-chip"
-            disabled={!canLog}
-            title={realTitle}
-            onClick={() => void p.addQuickTime(task, a.userId, m)}
-            aria-label={`Sumar ${formatQuickAdd(m)} a ${person.firstName}`}
-            style={{ border: '1px solid #E1D4EC', background: '#F8F3FB', color: C.purple, borderRadius: 999, padding: '5px 10px', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}
-          >
-            +{formatQuickAdd(m)}
-          </button>
-        ))}
+        {!planning && (
+          <>
+            <div>
+              <div style={caption}>Total registrado</div>
+              <button
+                onClick={() => !isDraft && p.openHistory(task.id)}
+                disabled={isDraft}
+                data-testid="assignee-total"
+                title={`Este sprint: ${formatSeconds(a.realSeconds)}${a.priorSeconds > 0 ? ` · Sprints anteriores: ${formatSeconds(a.priorSeconds)}` : ''}. Clic para ver el historial.`}
+                aria-label={`Total registrado de ${person.firstName}: ${formatSeconds(total)}. Ver historial`}
+                style={{ height: 34, border: 0, background: '#F1E9F7', color: over ? C.overRed : C.purple, borderRadius: 8, padding: '0 8px', fontWeight: 800, fontSize: 13, fontVariantNumeric: 'tabular-nums', cursor: isDraft ? 'default' : 'pointer', whiteSpace: 'nowrap' }}
+              >
+                {formatSeconds(total)} ›
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitLog();
+              }}
+              title={why}
+              style={{ margin: 0 }}
+            >
+              <div style={caption}>Registrar tiempo</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: C.muted }}>
+                <input className="num-compact" type="number" min={0} max={24} inputMode="numeric" disabled={!canLog} value={log.h} onChange={(e) => setLog({ ...log, h: e.target.value })} placeholder="0" aria-label={`Horas a registrar de ${person.firstName}`} style={numStyle} />
+                <span>h</span>
+                <input className="num-compact" type="number" min={0} max={59} inputMode="numeric" disabled={!canLog} value={log.m} onChange={(e) => setLog({ ...log, m: e.target.value })} placeholder="0" aria-label={`Minutos a registrar de ${person.firstName}`} style={numStyle} />
+                <span>m</span>
+                <button type="submit" className="hv-primary" disabled={!canLog || !logValid || logging} aria-label={`Registrar tiempo de ${person.firstName}`} style={{ height: 34, border: 0, background: C.purple, color: '#fff', borderRadius: 8, padding: '0 10px', fontWeight: 800, fontSize: 12, cursor: 'pointer', opacity: !canLog || !logValid ? 0.5 : 1, marginLeft: 2 }}>
+                  Registrar
+                </button>
+              </div>
+            </form>
+          </>
+        )}
       </div>
     </div>
   );

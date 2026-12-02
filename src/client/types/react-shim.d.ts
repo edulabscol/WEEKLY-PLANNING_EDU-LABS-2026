@@ -68,11 +68,18 @@ declare module 'react' {
   export interface DragEvent<T = Element> extends MouseEvent<T> {
     dataTransfer: DataTransfer;
   }
+  export interface ClipboardEvent<T = Element> extends SyntheticEvent<T, globalThis.ClipboardEvent> {
+    clipboardData: DataTransfer;
+  }
 
   export interface DOMAttributes<T> {
     children?: ReactNode;
     onClick?: (e: MouseEvent<T>) => void;
     onMouseDown?: (e: MouseEvent<T>) => void;
+    onMouseEnter?: (e: MouseEvent<T>) => void;
+    onMouseLeave?: (e: MouseEvent<T>) => void;
+    onMouseMove?: (e: MouseEvent<T>) => void;
+    onPaste?: (e: ClipboardEvent<T>) => void;
     onChange?: (e: ChangeEvent<T>) => void;
     onInput?: (e: FormEvent<T>) => void;
     onSubmit?: (e: FormEvent<T>) => void;
@@ -97,6 +104,8 @@ declare module 'react' {
     hidden?: boolean;
     draggable?: boolean;
     lang?: string;
+    contentEditable?: boolean | 'true' | 'false' | 'plaintext-only';
+    suppressContentEditableWarning?: boolean;
     // formularios
     name?: string;
     value?: string | number | readonly string[];
@@ -132,9 +141,39 @@ declare module 'react' {
 }
 
 declare module 'react/jsx-runtime' {
-  import type { AllHTMLAttributes, Key, ReactElement, ReactNode, Ref } from 'react';
+  import type { AllHTMLAttributes, CSSProperties, DOMAttributes, Key, ReactElement, ReactNode, Ref } from 'react';
+  type SvgAttributes<T> = DOMAttributes<T> & {
+    className?: string;
+    style?: CSSProperties;
+    role?: string;
+    tabIndex?: number;
+    viewBox?: string;
+    xmlns?: string;
+    width?: number | string;
+    height?: number | string;
+    d?: string;
+    fill?: string;
+    stroke?: string;
+    strokeWidth?: number | string;
+    strokeLinecap?: string;
+    strokeDasharray?: string;
+    strokeDashoffset?: number | string;
+    cx?: number | string;
+    cy?: number | string;
+    r?: number | string;
+    x?: number | string;
+    y?: number | string;
+    transform?: string;
+    opacity?: number | string;
+    textAnchor?: string;
+    dominantBaseline?: string;
+    fontSize?: number | string;
+    fontWeight?: number | string;
+  };
   type Elements = {
     [K in keyof HTMLElementTagNameMap]: AllHTMLAttributes<HTMLElementTagNameMap[K]> & { ref?: Ref<HTMLElementTagNameMap[K]>; key?: Key };
+  } & {
+    [K in 'svg' | 'path' | 'circle' | 'g' | 'text' | 'title']: SvgAttributes<SVGElementTagNameMap[K]> & { key?: Key };
   };
   export namespace JSX {
     type Element = ReactElement;

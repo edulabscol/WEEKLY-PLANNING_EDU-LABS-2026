@@ -113,7 +113,7 @@ export class PgDatabase implements Database {
   }
 
   async dropAllTables(): Promise<void> {
-    await this.exec('DROP TABLE IF EXISTS audit_log, timers, time_entries, task_assignees, tasks, weeks, settings, sessions, users, schema_migrations CASCADE');
+    await this.exec('DROP TABLE IF EXISTS audit_log, timers, time_entries, task_assignees, tasks, clients, weeks, settings, sessions, users, schema_migrations CASCADE');
   }
 
   async close(): Promise<void> {
